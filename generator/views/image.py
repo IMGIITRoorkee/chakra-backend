@@ -1,6 +1,8 @@
 import os
 from hashlib import sha256
+from urllib.parse import quote, unquote
 
+from django.conf import settings
 from PIL import Image
 from rest_framework import status
 from rest_framework.response import Response
@@ -19,6 +21,22 @@ class ImageView(APIView):
     http_method_names = ['get', 'post', 'delete']
     permission_classes = (IsNodeOrPageMaintainer,)
 
+    def _central_assets_dir(self):
+        return settings.CENTRAL_IMAGE_STORAGE
+
+    def _central_asset_url(self, filename):
+        media_url = getattr(settings, 'MEDIA_URL', '/media/') or '/media/'
+        if not media_url.startswith('/'):
+            media_url = f'/{media_url}'
+        media_url = media_url.rstrip('/')
+        return f'{media_url}/assets/{quote(filename)}'
+
+    def _image_prefix(self, xml_page_pk):
+        return f'{sha256(str(xml_page_pk).encode("utf-8")).hexdigest()}_'
+
+    def _image_name_from_request(self, image_name):
+        return os.path.basename(unquote(image_name)).replace(' ', '_')
+
     def get(self, request):
         """
         Returns the image name and path of a page
@@ -29,26 +47,27 @@ class ImageView(APIView):
         """
 
         xml_page_pk = request.query_params.get('xml_page_pk', None)
+        if xml_page_pk is None:
+            return Response({'msg': 'Missing Parameter'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             xml_page_obj = XMLPage.objects.get(pk=xml_page_pk)
         except XMLPage.DoesNotExist:
             return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, xml_page_obj)
 
-        # Only XML assets are listed: publish() rebuilds the HTML assets
-        # from them, so an image missing here would break on next publish.
-
-        xml_node = xml_page_obj.get_folder.path
-        xml_node_images = xml_node + '/assets/'
+        central_assets_dir = self._central_assets_dir()
         xml_path = (xml_page_obj.draft_file or xml_page_obj.file).path
+        images_list = []
 
-        images_list = list()
+        for image in sorted(page_images(xml_path, central_assets_dir, xml_page_obj.pk)):
+            source = os.path.join(central_assets_dir, image)
+            if not os.path.isfile(source):
+                continue
 
-        for image in sorted(page_images(xml_path, xml_node_images, xml_page_obj.pk)):
             name = image.split('_', 1)[-1]
-            source = os.path.join(xml_node_images, image)
-            if os.path.isfile(source):
-                images_list.append({'value': os.path.join('./assets/', image), 'key': name, 'label': name})
+            images_list.append({'value': self._central_asset_url(image), 'key': name, 'label': name})
+
         return Response(data={'images': images_list}, status=status.HTTP_200_OK)
 
     def post(self, request, format=None):
@@ -66,37 +85,43 @@ class ImageView(APIView):
             image = request.FILES['image']
 
         xml_page_pk = request.data.get('xml_page_pk', None)
+        if image is None or xml_page_pk is None:
+            return Response({'msg': 'Missing Parameter'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             xml_page_obj = XMLPage.objects.get(pk=xml_page_pk)
         except XMLPage.DoesNotExist:
             return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, xml_page_obj)
 
-        if image is None or xml_page_pk is None:
-            return Response({'msg': 'Missing Parameter'}, status=status.HTTP_400_BAD_REQUEST)
-
         try:
-            img = Image.open(image)
-            img.verify()
+            Image.open(image).verify()
+            image.seek(0)
         except Exception:
             return Response({'msg': 'Invalid Image'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # verify() consumes the file object; to_webp reopens it.
+        original_name = os.path.basename(image.name)
         payload = None
-        stored_name = image.name
-        if is_convertible(image.name):
+        if is_convertible(original_name):
             try:
                 payload = to_webp(image)
             except Exception:
                 payload = None
             if payload is not None:
-                stored_name = os.path.splitext(image.name)[0] + '.webp'
+                original_name = os.path.splitext(original_name)[0] + '.webp'
+        sanitized_name = original_name.replace(' ', '_')
+        filename = f'{sha256(xml_page_pk.encode("utf-8")).hexdigest()}_{sanitized_name}'
+        central_assets_dir = self._central_assets_dir()
+        if not os.path.isdir(central_assets_dir):
+            os.makedirs(central_assets_dir, exist_ok=True)
+        image_path = os.path.join(central_assets_dir, filename)
 
-        filename = f'{sha256(xml_page_pk.encode("utf-8")).hexdigest()}_{stored_name}'
-        image_path = f'{xml_page_obj.get_folder.path}/assets/{filename}'
-
+        # Check if file already exists for this page and filename
         if os.path.exists(image_path):
-            return Response({'msg': 'Image with this name already exists'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {'msg': 'Image with this name already exists for this page'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         with open(image_path, 'wb') as f:
             if payload is not None:
@@ -106,14 +131,13 @@ class ImageView(APIView):
                 for chunk in image.chunks():
                     f.write(chunk)
 
-        # value must carry the hash prefix, matching the stored filename.
         return Response(
             {
                 'msg': 'Image uploaded successfully',
                 'image': {
-                    'value': os.path.join('./assets/', filename),
-                    'key': stored_name,
-                    'label': stored_name,
+                    'value': self._central_asset_url(filename),
+                    'key': sanitized_name,
+                    'label': sanitized_name,
                 },
             },
             status=status.HTTP_201_CREATED,
@@ -132,24 +156,37 @@ class ImageView(APIView):
         xml_page_pk = request.query_params.get('xml_page_pk', None)
         image_name = request.query_params.get('image_name', None)
 
+        if xml_page_pk is None or image_name is None:
+            return Response({'msg': 'Missing Parameter'}, status=status.HTTP_400_BAD_REQUEST)
+
         try:
             xml_page_obj = XMLPage.objects.get(pk=xml_page_pk)
         except XMLPage.DoesNotExist:
             return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, xml_page_obj)
 
-        # Retrieve Images from XML page and HTML page
+        central_assets_dir = self._central_assets_dir()
+        requested_name = self._image_name_from_request(image_name)
+        prefix = self._image_prefix(xml_page_pk)
 
-        xml_node = xml_page_obj.get_folder.path
-        xml_node_images = xml_node + '/assets/'
-        image_name = f'{sha256(xml_page_pk.encode("utf-8")).hexdigest()}_{image_name}'
+        if os.path.isdir(central_assets_dir):
+            for stored_name in os.listdir(central_assets_dir):
+                if not stored_name.startswith(prefix):
+                    continue
 
-        for image in os.listdir(xml_node_images):
-            if image == image_name:
-                source = os.path.join(xml_node_images, image)
+                stored_key = stored_name.removeprefix(prefix)
+                requested_matches_stored_key = requested_name == stored_key
+                requested_matches_normalized_key = requested_name == stored_key.replace(' ', '_')
+                requested_matches_full_name = requested_name == stored_name
+
+                if not (
+                    requested_matches_stored_key or requested_matches_normalized_key or requested_matches_full_name
+                ):
+                    continue
+
+                source = os.path.join(central_assets_dir, stored_name)
                 if os.path.isfile(source):
                     os.remove(source)
-
                     return Response(data={'message': 'Image deleted Sucessfully'}, status=status.HTTP_200_OK)
 
         return Response({'msg': 'Image does not exist'}, status=status.HTTP_404_NOT_FOUND)

@@ -209,6 +209,7 @@ BASE_PROTECTED_URL = env('BASE_PROTECTED_URL')
 XML_ROOT_URL = env('XML_ROOT_URL')
 HTML_ROOT_URL = env('HTML_ROOT_URL')
 PREVIEW_IMAGE_PATH = env('PREVIEW_IMAGE_PATH')
+CENTRAL_IMAGE_STORAGE = env('CENTRAL_IMAGE_STORAGE', default=os.path.join(MEDIA_ROOT, 'assets'))
 TRANSPILER_PATH = env('TRANSPILER_PATH')
 TRANSPILER_COMPONENTS_PATH = env('TRANSPILER_COMPONENTS_PATH')
 SERVER_URL = env('SERVER_URL')
@@ -351,3 +352,4 @@ if 'test' in sys.argv:
     PERSONAL_ROOT = tempfile.mkdtemp()
     # Ensure media/static settings point to the sandbox if they use PERSONAL_ROOT
     MEDIA_ROOT = os.path.join(PERSONAL_ROOT, 'media')
+    CENTRAL_IMAGE_STORAGE = os.path.join(MEDIA_ROOT, 'assets')

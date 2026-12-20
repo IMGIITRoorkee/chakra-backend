@@ -11,7 +11,7 @@ from django.db import models, transaction
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import Permission
-from chakra_backend.settings import IITR_BASE_WEBSITE, PERSONAL_ROOT
+from chakra_backend.settings import CENTRAL_IMAGE_STORAGE, IITR_BASE_WEBSITE, PERSONAL_ROOT
 from confman.models import Shorturl
 from filemanager.models import File, Folder
 from filemanager.utils.file import create_file
@@ -219,18 +219,22 @@ class XMLPage(models.Model):
         # Transfer Images for that page
         html_node = page_obj.get_folder.path
         xml_node = self.get_folder.path
-        html_node_images = html_node + '/assets/'
-        xml_node_images = xml_node + '/assets/'
+        html_node_images = os.path.join(html_node, 'assets')
+        central_node_images = CENTRAL_IMAGE_STORAGE
+        image_prefix = sha256(str(self.pk).encode('utf-8')).hexdigest()
 
         os.makedirs(html_node_images, exist_ok=True)
 
         # Delete existing images in HTML folder for that page
         for image in os.listdir(html_node_images):
-            if image.startswith(sha256(str(self.pk).encode('utf-8')).hexdigest()):
-                os.remove(os.path.join(html_node_images, image))
+            if not image.startswith(image_prefix):
+                continue
+            source = os.path.join(html_node_images, image)
+            if os.path.isfile(source):
+                os.remove(source)
 
-        for image in page_images(xml_file.path, xml_node_images, self.pk):
-            source = os.path.join(xml_node_images, image)
+        for image in page_images(xml_file.path, central_node_images, self.pk):
+            source = os.path.join(central_node_images, image)
             if os.path.isfile(source):
                 shutil.copyfile(source, os.path.join(html_node_images, image))
         self._queue_search_indexing()

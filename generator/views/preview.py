@@ -1,5 +1,4 @@
 import os
-import shutil
 
 from django.core.cache import cache
 from django.http import HttpResponse
@@ -8,23 +7,12 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from chakra_backend.settings import PREVIEW_IMAGE_PATH
 from generator.constants import CACHE_PREVIEW_TIMEOUT
 from generator.models import XMLPage
 from generator.permissions.page import IsNodeOrPageMaintainer
-from generator.utils.images import page_images
 from generator.utils.transpiler import (
     generate_html,
 )
-
-
-def _already_copied(source, destination):
-    """True when destination matches source in size and is no older."""
-    try:
-        src, dst = os.stat(source), os.stat(destination)
-    except OSError:
-        return False
-    return src.st_size == dst.st_size and dst.st_mtime_ns >= src.st_mtime_ns
 
 
 class PreviewDraftPageView(APIView):
@@ -80,12 +68,5 @@ class PreviewDraftPageView(APIView):
             except Exception as e:
                 return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
             cache.set(cache_key, html_content, CACHE_PREVIEW_TIMEOUT)
-
-        xml_node_images = os.path.join(xml_page_obj.get_folder.path, 'assets')
-        for image in page_images(input_xml_path, xml_node_images, xml_page_obj.pk):
-            source = os.path.join(xml_node_images, image)
-            destination = os.path.join(PREVIEW_IMAGE_PATH, image)
-            if os.path.isfile(source) and not _already_copied(source, destination):
-                shutil.copyfile(source, destination)
 
         return HttpResponse(html_content, content_type='text/html')
