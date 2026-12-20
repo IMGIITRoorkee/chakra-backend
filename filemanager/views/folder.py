@@ -18,6 +18,7 @@ from filemanager.utils.check_permission import check_permission
 from filemanager.utils.file import create_file
 from filemanager.utils.folder import create_folder, get_folder_from_path
 from filemanager.utils.sanitize_filename import sanitize
+from filemanager.utils.site_audit import audit_folder
 from generator.utils.transpiler import get_html_folder_from_xml_folder
 
 
@@ -50,6 +51,7 @@ class FolderViewSet(
         'update': [HasFolderOwnerPermission],
         'partial_update': [HasFolderOwnerPermission],
         'destroy': [HasFolderOwnerPermission],
+        'verify_site': [HasFolderOwnerPermission],
     }
 
     def get_permissions(self):
@@ -332,3 +334,17 @@ class FolderViewSet(
             as_attachment=True,
             filename=f'{folder.folder_name}.zip',
         )
+
+    @action(methods=['get'], detail=True, url_name='verify_site', url_path='verify_site')
+    def verify_site(self, request, pk=None):
+        try:
+            folder = Folder.objects.get(pk=pk)
+        except Folder.DoesNotExist:
+            return Response({'detail': 'Folder not found.'}, status=status.HTTP_404_NOT_FOUND)
+        self.check_object_permissions(request, folder)
+        if not folder.is_website_uploadable:
+            return Response(
+                {'detail': 'This folder is not a website-uploadable (josh) folder.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(audit_folder(folder))
