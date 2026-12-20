@@ -1,3 +1,4 @@
+import logging
 import mimetypes
 import os
 import shutil
@@ -23,6 +24,8 @@ from filemanager.utils.check_permission import check_permission
 from filemanager.utils.copy_folder import shift_single_folder
 from filemanager.utils.file import create_file
 from filemanager.utils.sanitize_filename import sanitize
+
+logger = logging.getLogger(__name__)
 
 
 def _get_safe_zip_top_level_entries(zip_ref):
@@ -127,7 +130,7 @@ class FileView(
             folder = Folder.objects.get(pk=int(data.get('folder')))
             parent_folder = folder
         except Folder.DoesNotExist:
-            return HttpResponse('parent folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Parent folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(self.request, parent_folder)
         check_permission(self.request, self, HasFileUploadPermission, data, parent_folder)
         file_name = data.get('file_name')
@@ -143,7 +146,7 @@ class FileView(
             headers = self.get_success_headers(serializer.data)
             return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
         else:
-            return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'A file with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(methods=['post'], detail=False, url_name='zip', url_path='zip')
     def zip(self, request):
@@ -154,11 +157,11 @@ class FileView(
             folder = Folder.objects.get(pk=int(data.get('folder')))
             parent_folder = folder
         except Folder.DoesNotExist:
-            return HttpResponse('parent folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Parent folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(self.request, parent_folder)
         check_permission(self.request, self, HasFileUploadPermission, data, parent_folder)
         if not has_mime_type(data, ZIP_MIME):
-            return HttpResponse('only Zip files allowed', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Only zip files allowed'}, status=status.HTTP_400_BAD_REQUEST)
         file = data.get('upload')
         file_path = file.temporary_file_path()
         with chakra_temp_directory() as directory_path:
@@ -185,7 +188,7 @@ class FileView(
                 elif os.path.isfile(path) and not os.path.exists(final_destination):
                     create_file(parent_folder, content)
                     shutil.copy(path, os.path.join(parent_folder.path, content))
-        return HttpResponse('Created', status=status.HTTP_200_OK)
+        return Response({'msg': 'Zip extracted successfully'}, status=status.HTTP_200_OK)
 
     @action(methods=['post'], detail=True, url_name='copy_file', url_path='copy_file')
     def copy(self, request, pk):
@@ -194,12 +197,12 @@ class FileView(
         try:
             file = File.objects.get(pk=pk)
         except File.DoesNotExist:
-            return HttpResponse('file doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'File not found'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(self.request, file)
         try:
             folder = Folder.objects.get(pk=destination)
         except Folder.DoesNotExist:
-            return HttpResponse('destination folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Destination folder not found'}, status=status.HTTP_404_NOT_FOUND)
         check_permission(self.request, self, HasFolderOwnerPermission, folder)
         check_permission(self.request, self, HasFileUploadPermission, data, folder)
         folder_path = folder.get_path()
@@ -212,7 +215,7 @@ class FileView(
             serializer = self.get_serializer(new_file)
             return Response(serializer.data, status=status.HTTP_200_OK)
         else:
-            return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'A file with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(methods=['post'], detail=True, url_name='move_file', url_path='move_file')
     def move(self, request, pk):
@@ -221,12 +224,12 @@ class FileView(
         try:
             file = File.objects.get(pk=pk)
         except File.DoesNotExist:
-            return HttpResponse('file doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'File not found'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, file)
         try:
             destination = Folder.objects.get(pk=destination_id)
         except Folder.DoesNotExist:
-            return HttpResponse('destination folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Destination folder not found'}, status=status.HTTP_404_NOT_FOUND)
         check_permission(self.request, self, HasFileUploadPermission, file, destination)
         check_permission(self.request, self, HasFolderOwnerPermission, destination)
         folder_path = destination.get_path()
@@ -242,7 +245,7 @@ class FileView(
             serializer = self.get_serializer(file)
             return Response(serializer.data, status=status.HTTP_200_OK)
         else:
-            return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'A file with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(methods=['post'], detail=True, url_name='rename_file', url_path='rename_file')
     def rename(self, request, pk):
@@ -253,7 +256,7 @@ class FileView(
         try:
             file = File.objects.get(pk=pk)
         except File.DoesNotExist:
-            return HttpResponse('File doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'File not found'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, file)
         new_name = sanitize(new_name)
         old_name = file.file_name
@@ -275,16 +278,16 @@ class FileView(
                 serializer = self.get_serializer(file)
                 return Response(serializer.data, status=status.HTTP_200_OK)
             else:
-                return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+                return Response({'msg': 'A file with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
         else:
-            return HttpResponse('No Change in file name!', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'New name must be different from old name'}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(methods=['get'], detail=True, url_name='download', url_path='download')
     def download(self, request, pk):
         try:
             file = File.objects.get(pk=pk)
         except File.DoesNotExist:
-            return HttpResponse('file not found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'File not found'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, file)
         filepath = file.path
         path = open(filepath, 'rb')
@@ -305,13 +308,13 @@ class FileView(
         data = dict(request.data)
         new_content = data.get('new_content', None)
         if new_content is None:
-            return HttpResponse('No content', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'No content provided'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             file = File.objects.get(pk=pk)
         except File.DoesNotExist:
-            return HttpResponse('File not found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'File not found'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, file)
         f = open(file.path, 'w')
         f.write(new_content)
         f.close()
-        return HttpResponse(status=status.HTTP_200_OK)
+        return Response({'msg': 'File content updated successfully'}, status=status.HTTP_200_OK)

@@ -90,7 +90,7 @@ class PublishFacultyProfileView(APIView):
                 status=status.HTTP_200_OK, data={'url': XMLPageSerializer(fac_prof_xml).data.get('link', None)}
             )
         else:
-            return Response(status=status.HTTP_400_BAD_REQUEST, data=msg)
+            return Response({'msg': msg}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class PublishAllPageView(APIView):
@@ -124,7 +124,7 @@ class PublishAllPageView(APIView):
         try:
             folder_obj = Folder.objects.get(pk=folder_pk)
         except Folder.DoesNotExist:
-            return Response({'msg': 'Foldr does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Folder does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, folder_obj)
         task = publish_for_a_folder.delay(
@@ -148,11 +148,11 @@ class PollStateAPIView(APIView):
                 task = AsyncResult(cache.get(str(folder_id)))
                 data = task.result or task.state
             else:
-                return Response({'msg': 'SUCCESS'}, status=status.HTTP_200_OK)
+                return Response({'status': 'SUCCESS', 'msg': 'Publishing completed'}, status=status.HTTP_200_OK)
         else:
-            return Response({'msg': 'No folder_id in parametrs'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'No folder_id in parameters'}, status=status.HTTP_400_BAD_REQUEST)
 
         if data != 'PENDING':
-            return Response({'msg': 'SUCCESS'}, status=status.HTTP_200_OK)
+            return Response({'status': 'SUCCESS', 'msg': 'Publishing completed'}, status=status.HTTP_200_OK)
         else:
-            return Response({'msg': 'PENDING'}, status=status.HTTP_200_OK)
+            return Response({'status': 'PENDING', 'msg': 'Publishing in progress'}, status=status.HTTP_200_OK)

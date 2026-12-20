@@ -1,5 +1,6 @@
+import logging
+
 from django.apps import apps
-from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.template.loader import render_to_string
 from rest_framework import status
@@ -17,9 +18,12 @@ from confman.models.subdomain import Subdomain
 from confman.serializers import ShortUrlCreateOrUpdateSerializer, ShortUrlRetrieveSerializer
 from confman.signals.short_url import create_shorturl_configuration
 from confman.utils import _send_mail
+from core.exceptions import ChakraValidationError
 from generator.permissions.page import IsNodeOrPageMaintainer
 from generator.permissions.publish import FacultyProfilePermission
 from generator.utils.get_faculty_details import get_faculty_details
+
+logger = logging.getLogger(__name__)
 
 ChakraUser = apps.get_model('chakra_auth', 'ChakraUser')
 
@@ -75,9 +79,6 @@ class ShorturlViewSet(ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
         data = serializer.validated_data
         obj = data.get('content_object')
         self.check_object_permissions(self.request, obj)
@@ -100,7 +101,7 @@ class ShorturlViewSet(ModelViewSet):
         try:
             shorturl_obj = Shorturl.objects.get(pk=kwargs['pk'])
         except Shorturl.DoesNotExist:
-            raise ValidationError('Invalid primary key for Shorturl')
+            raise ChakraValidationError('Invalid primary key for Shorturl')
         shorturl = request.data.get('shorturl', None)
 
         if shorturl is None or shorturl == shorturl_obj.shorturl:
@@ -111,12 +112,12 @@ class ShorturlViewSet(ModelViewSet):
             shorturl_obj.save()
             response = super().partial_update(request, *args, **kwargs)
             recipients = list(self.get_recipients())
-            subject = SHORTURL_REQUEST_SUBJECT.format(page_link=shorturl.content_object.link)
-            email_message = self.generate_email_template(file='request', instance=shorturl)
+            subject = SHORTURL_REQUEST_SUBJECT.format(page_link=shorturl_obj.content_object.link)
+            email_message = self.generate_email_template(file='request', instance=shorturl_obj)
             _send_mail.delay(subject=subject, template=email_message, recipients=recipients)
             return response
 
-        except ValidationError as e:
+        except ChakraValidationError as e:
             shorturl_obj.approval_status = prev_approval_status
             shorturl_obj.save()
             raise e
@@ -133,7 +134,7 @@ class ShorturlViewSet(ModelViewSet):
         subject = SHORTURL_APPROVAL_SUBJECT.format(page_link=shortUrlInstance.content_object.link)
         email_message = self.generate_email_template(file='approve', instance=shortUrlInstance)
         _send_mail.delay(subject=subject, template=email_message, recipients=recipients)
-        return Response({'status': 'Request Approved'}, status=status.HTTP_200_OK)
+        return Response({'msg': 'Request Approved'}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get', 'post'], permission_classes=[IsConfAdmin])
     def reject(self, request, pk=None):
@@ -152,7 +153,7 @@ class ShorturlViewSet(ModelViewSet):
         subject = SHORTURL_REJECT_SUBJECT.format(page_link=shortUrlInstance.content_object.link)
         email_message = self.generate_email_template(file='reject', instance=shortUrlInstance)
         _send_mail.delay(subject=subject, template=email_message, recipients=recipients)
-        return Response({'status': 'Request Rejected'}, status=status.HTTP_200_OK)
+        return Response({'msg': 'Request Rejected'}, status=status.HTTP_200_OK)
 
 
 class ShortURLFacultyProfile(APIView):
@@ -195,8 +196,9 @@ class ShortURLFacultyProfile(APIView):
                 shorturls = fac_prof_xml.shorturl.all()
                 serializer = ShortUrlRetrieveSerializer(shorturls, many=True)
                 return Response(serializer.data, status=status.HTTP_200_OK)
-            except Exception:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data='Something went wrong. Try again')
+            except Exception as e:
+                logger.error('Error fetching shorturls for faculty profile: %s', e)
+                return Response({'msg': 'Something went wrong. Try again'}, status=status.HTTP_400_BAD_REQUEST)
 
         if action == 'post':
             short = request.data.get('short', None)
@@ -224,14 +226,18 @@ class ShortURLFacultyProfile(APIView):
                 return Response(ShortUrlRetrieveSerializer(shorturl).data, status=status.HTTP_201_CREATED)
 
             except Exception as e:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data=e.args)
+                logger.error('Error creating short URL for faculty profile: %s', e)
+                return Response(
+                    {'msg': 'Failed to create short URL. Please try again.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         if action == 'put':
             pk = request.data.get('id', None)
             try:
                 shorturl_obj = Shorturl.objects.get(pk=pk)
             except Shorturl.DoesNotExist:
-                raise ValidationError('Invalid primary key for Shorturl')
+                raise ChakraValidationError('Invalid primary key for Shorturl')
 
             shorturl = request.data.get('short', None)
             prev_approval_status = shorturl_obj.approval_status
@@ -245,7 +251,7 @@ class ShortURLFacultyProfile(APIView):
                 _send_mail.delay(subject=subject, template=email_message, recipients=recipients)
                 serializer = ShortUrlRetrieveSerializer(shorturl_obj)
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
-            except ValidationError as e:
+            except ChakraValidationError as e:
                 shorturl_obj.approval_status = prev_approval_status
                 shorturl_obj.save()
                 raise e
@@ -256,7 +262,7 @@ class ShortURLFacultyProfile(APIView):
             try:
                 shorturl_obj = Shorturl.objects.get(pk=pk)
             except Shorturl.DoesNotExist:
-                raise ValidationError('Invalid primary key for Shorturl')
+                raise ChakraValidationError('Invalid primary key for Shorturl')
 
             try:
                 shorturl_obj.delete()

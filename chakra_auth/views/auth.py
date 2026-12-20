@@ -40,4 +40,4 @@ class LogoutAPIView(APIView):
 
     def get(self, request):
         logout(request)
-        return Response('Successfully logged out', status=status.HTTP_200_OK)
+        return Response({'msg': 'Successfully logged out'}, status=status.HTTP_200_OK)

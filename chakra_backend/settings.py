@@ -166,6 +166,7 @@ REST_FRAMEWORK = {
     # Fallback for views whose permission_classes_by_action does not map the action.
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],
     'DATE_FORMAT': '%d-%m-%Y',
+    'EXCEPTION_HANDLER': 'core.exception_handler.chakra_exception_handler',
 }
 
 SESSION_ENGINE = 'django.contrib.sessions.backends.signed_cookies'

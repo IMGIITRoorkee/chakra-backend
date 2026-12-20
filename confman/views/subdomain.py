@@ -93,7 +93,7 @@ class SubdomainViewset(ModelViewSet):
         subject = SUDBOMAIN_APPROVAL_SUBJECT.format(folder_name=subdomainInstance.folder.folder_name)
         email_message = self.generate_email_template(file='approve', instance=subdomainInstance)
         _send_mail.delay(subject=subject, template=email_message, recipients=recipients)
-        return Response({'status': 'Request Approved'}, status=status.HTTP_200_OK)
+        return Response({'msg': 'Request Approved'}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['get', 'post'], permission_classes=[IsConfAdmin])
     def reject(self, request, pk=None):
@@ -115,7 +115,7 @@ class SubdomainViewset(ModelViewSet):
 
         _send_mail.delay(subject=subject, template=email_message, recipients=recipients)
 
-        return Response({'status': 'Request Rejected'}, status=status.HTTP_200_OK)
+        return Response({'msg': 'Request Rejected'}, status=status.HTTP_200_OK)
 
     def fetch_folder_subdomains(self, folder):
         qs = Subdomain.objects.none()
@@ -132,9 +132,9 @@ class SubdomainViewset(ModelViewSet):
         try:
             folder = Folder.objects.get(pk=pk)
         except Folder.DoesNotExist:
-            return Response({'error': 'Folder does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Folder does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
         if not request.user.is_chakra_admin and request.user not in folder.maintainers:
-            return Response({'error': 'User requesting is not a maintainer'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'User requesting is not a maintainer'}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
             {'subdomains': SubdomainRetrieveSerializer(self.fetch_folder_subdomains(folder), many=True).data}
         )
@@ -144,10 +144,10 @@ class SubdomainViewset(ModelViewSet):
         try:
             xml_page = XMLPage.objects.get(pk=pk)
         except XMLPage.DoesNotExist:
-            return Response({'error': 'Page does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Page does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
 
         if not request.user.is_chakra_admin and request.user not in xml_page.maintainers:
-            return Response({'error': 'Requesting user must be a maintainer'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Requesting user must be a maintainer'}, status=status.HTTP_400_BAD_REQUEST)
         folder = xml_page.get_folder
         return Response(
             {'subdomains': SubdomainRetrieveSerializer(self.fetch_folder_subdomains(folder), many=True).data}
@@ -158,7 +158,7 @@ class SubdomainViewset(ModelViewSet):
         try:
             folder = Folder.objects.get(pk=str(pk))
         except Folder.DoesNotExist:
-            return Response({'error': 'Folder does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Folder does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
         files = folder.files.filter(Q(xml_page__isnull=False))
         xml_pages = XMLPage.objects.filter(file__in=files)
         return Response({'pages': XMLPageSerializer(xml_pages, many=True).data}, status=status.HTTP_200_OK)

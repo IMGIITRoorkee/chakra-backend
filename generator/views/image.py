@@ -79,7 +79,7 @@ class ImageView(APIView):
             img = Image.open(image)
             img.verify()
         except Exception:
-            return Response({'msg': 'Invalid Image'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Invalid image'}, status=status.HTTP_400_BAD_REQUEST)
 
         # verify() consumes the file object; to_webp reopens it.
         payload = None
@@ -150,6 +150,6 @@ class ImageView(APIView):
                 if os.path.isfile(source):
                     os.remove(source)
 
-                    return Response(data={'message': 'Image deleted Sucessfully'}, status=status.HTTP_200_OK)
+                    return Response({'msg': 'Image deleted successfully'}, status=status.HTTP_200_OK)
 
         return Response({'msg': 'Image does not exist'}, status=status.HTTP_404_NOT_FOUND)

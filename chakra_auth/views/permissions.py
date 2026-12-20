@@ -52,9 +52,9 @@ class UserPermissionsViewset(viewsets.ViewSet):
         role = request.GET.get('role', '')
         pk = request.GET.get('pk', None)
         if role not in [NODE_MAINTAINER, JOSH_USER, PAGE_MAINTAINER]:
-            return Response({'error': 'Invalid role'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Invalid role'}, status=status.HTTP_400_BAD_REQUEST)
         if pk is None:
-            return Response({'error': 'Invalid pk'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Invalid pk'}, status=status.HTTP_400_BAD_REQUEST)
 
         if role == PAGE_MAINTAINER:
             ct_page = ContentType.objects.get_for_model(XMLPage)
@@ -108,9 +108,9 @@ class UserPermissionsViewset(viewsets.ViewSet):
         role = request.data.get('role', '')
         pk = request.data.get('pk', [])
         if role not in [NODE_MAINTAINER, JOSH_USER, PAGE_MAINTAINER]:
-            return Response({'error': 'Invalid role'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Invalid role'}, status=status.HTTP_400_BAD_REQUEST)
         if not pk:
-            return Response({'error': 'Empty pk'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Empty pk'}, status=status.HTTP_400_BAD_REQUEST)
         chakra_users = []
         for _pk in users_pk:
             try:
@@ -150,7 +150,7 @@ class UserPermissionsViewset(viewsets.ViewSet):
             permission.delete()
             return Response({'msg': 'Permissions deleted successfully'}, status=status.HTTP_200_OK)
         except Permission.DoesNotExist:
-            return Response('Permission object does not exist', status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Permission object does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
     @action(methods=['get'], detail=True)
     def get_pages(self, request, pk):

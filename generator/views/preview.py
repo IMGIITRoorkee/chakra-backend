@@ -1,3 +1,4 @@
+import logging
 import os
 import shutil
 
@@ -16,6 +17,8 @@ from generator.utils.images import page_images
 from generator.utils.transpiler import (
     generate_html,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _already_copied(source, destination):
@@ -55,9 +58,11 @@ class PreviewDraftPageView(APIView):
         except XMLPage.DoesNotExist:
             return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         except ValueError as ve:
-            return Response({'error': f'{ve}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('Invalid xml_page_pk in PreviewDraftPageView: %s', ve)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
         except AttributeError as ae:
-            return Response({'error': f'{ae}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('AttributeError in PreviewDraftPageView: %s', ae)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
 
         self.check_object_permissions(request, xml_page_obj)
         html_content = ''
@@ -78,7 +83,8 @@ class PreviewDraftPageView(APIView):
             try:
                 html_content = generate_html(input_xml_path, write_stdout=True)
             except Exception as e:
-                return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+                logger.error('HTML generation failed for page %s: %s', xml_page_pk, e)
+                return Response({'msg': 'Failed to generate preview'}, status=status.HTTP_400_BAD_REQUEST)
             cache.set(cache_key, html_content, CACHE_PREVIEW_TIMEOUT)
 
         xml_node_images = os.path.join(xml_page_obj.get_folder.path, 'assets')

@@ -1,8 +1,9 @@
+import logging
 import os
 import shutil
 import tempfile
 
-from django.http import FileResponse, HttpResponse
+from django.http import FileResponse
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -19,6 +20,8 @@ from filemanager.utils.file import create_file
 from filemanager.utils.folder import create_folder, get_folder_from_path
 from filemanager.utils.sanitize_filename import sanitize
 from generator.utils.transpiler import get_html_folder_from_xml_folder
+
+logger = logging.getLogger(__name__)
 
 
 class FolderViewSet(
@@ -69,11 +72,11 @@ class FolderViewSet(
         try:
             parent = serializer.validated_data.get('parent')
         except Folder.DoesNotExist:
-            return HttpResponse('Folder not found', status=status.http_400)
+            return Response({'msg': 'Folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(request, parent)
         path = os.path.join(parent.get_path(), serializer.validated_data.get('folder_name'))
         if network_storage.exists(path):
-            return HttpResponse('A folder with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'A folder with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
         folder = Folder(**serializer.validated_data)
         folder.is_website_uploadable = parent.is_website_uploadable
         folder.save()
@@ -92,7 +95,7 @@ class FolderViewSet(
         try:
             folder = Folder.objects.get(pk=pk)
         except Folder.DoesNotExist:
-            return HttpResponse('Folder Not available', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(self.request, folder)
         user = request.user
         parents = []
@@ -112,12 +115,12 @@ class FolderViewSet(
         try:
             folder = Folder.objects.get(pk=pk)
         except Folder.DoesNotExist:
-            return HttpResponse('Folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(self.request, folder)
         try:
             destination = Folder.objects.get(pk=destination_id)
         except Folder.DoesNotExist:
-            return HttpResponse('destination folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Destination folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(request, destination)
         check_permission(self.request, self, HasFolderMoveCopyPermission, folder, destination)
         folder_path = folder.get_path()
@@ -133,7 +136,7 @@ class FolderViewSet(
             serializer = self.get_serializer(new_folder)
             return Response(serializer.data, status=status.HTTP_200_OK)
         else:
-            return HttpResponse('Folder with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
 
     def create_folders_recursively(self, parent_folder, source_folder_path):
         folder_batch = []
@@ -155,12 +158,12 @@ class FolderViewSet(
         try:
             folder = Folder.objects.get(pk=pk)
         except Folder.DoesNotExist:
-            return HttpResponse('folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(self.request, folder)
         try:
             destination = Folder.objects.get(pk=destination_id)
         except Folder.DoesNotExist:
-            return HttpResponse('destination folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Destination folder not found'}, status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(request, destination)
         check_permission(self.request, self, HasFolderMoveCopyPermission, folder, destination)
         folder_name = folder.folder_name
@@ -173,7 +176,7 @@ class FolderViewSet(
             serializer = self.get_serializer(folder)
             return Response(serializer.data, status=status.HTTP_200_OK)
         else:
-            return HttpResponse('Folder with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(methods=['post'], detail=True, url_name='rename_folder', url_path='rename_folder')
     def rename(self, request, pk):
@@ -207,9 +210,9 @@ class FolderViewSet(
                 serializer = self.get_serializer(folder)
                 return Response(serializer.data, status=status.HTTP_200_OK)
             else:
-                return HttpResponse('Folder with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+                return Response({'msg': 'Folder with same name already exists'}, status=status.HTTP_400_BAD_REQUEST)
         else:
-            return HttpResponse('New name should be different than old name', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'New name should be different than old name'}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(methods=['post'], detail=False, url_name='create_node', url_path='create_node')
     def create_node(self, request):
@@ -228,13 +231,15 @@ class FolderViewSet(
 
         try:
             html_parent_folder = get_html_folder_from_xml_folder(parent_folder)
-        except:
-            return Response({'msg': "HTML Folder for given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error('HTML folder lookup failed for folder %s: %s', parent_node_pk, e)
+            return Response({'msg': "HTML folder for given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             hindi_parent_folder = get_folder_from_path(parent_folder.relative_path, True)
-        except:
-            return Response({'msg': "Hindi Folder with given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            logger.error('Hindi folder lookup failed for folder %s: %s', parent_node_pk, e)
+            return Response({'msg': "Hindi folder for given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
 
         xml_path = os.path.join(parent_folder.path, folder_name)
         html_path = os.path.join(html_parent_folder.path, folder_name)
@@ -247,13 +252,15 @@ class FolderViewSet(
             Folder.objects.create(folder_name=folder_name, parent=parent_folder)
             Folder.objects.create(folder_name=folder_name, parent=html_parent_folder)
             Folder.objects.create(folder_name=folder_name, parent=hindi_parent_folder)
-        except:
+        except Exception as e:
+            logger.error('Error creating node folders for %s: %s', folder_name, e)
             return Response({'msg': 'Error in creating node'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             os.mkdir(os.path.join(xml_path, 'assets'))
             os.mkdir(os.path.join(html_path, 'assets'))
-        except:
+        except Exception as e:
+            logger.warning('Could not create assets dirs for node %s: %s', folder_name, e)
             if os.path.isdir(xml_path):
                 os.remove(os.path.join(xml_path, 'assets'))
             if os.path.isdir(xml_path):
@@ -274,7 +281,8 @@ class FolderViewSet(
 
         try:
             html_parent_folder = get_html_folder_from_xml_folder(parent_folder)
-        except:
+        except Exception as e:
+            logger.error('HTML folder lookup failed for folder %s: %s', parent_node_pk, e)
             return Response({'msg': "Folder with given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
 
         static_folder_name = 'static'
@@ -288,7 +296,8 @@ class FolderViewSet(
             Folder.objects.create(
                 folder_name=static_folder_name, parent=html_parent_folder, is_website_uploadable=False
             )
-        except:
+        except Exception as e:
+            logger.error('Error creating static folder for %s: %s', parent_node_pk, e)
             return Response({'msg': 'Error in creating node'}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response({'msg': 'Static Folder Created Succesfully'}, status=status.HTTP_201_CREATED)
@@ -298,7 +307,7 @@ class FolderViewSet(
         try:
             folder = Folder.objects.get(pk=pk)
         except Folder.DoesNotExist:
-            return HttpResponse('folder not found', status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder not found'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, folder)
 
         temp_dir = tempfile.TemporaryDirectory(prefix='chakra_download_')

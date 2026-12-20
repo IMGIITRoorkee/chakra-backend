@@ -1,3 +1,4 @@
+import logging
 import os
 import shutil
 from functools import partial
@@ -42,6 +43,8 @@ from generator.utils.parse_xml import json_from_file
 from generator.utils.write_meta import get_breadcrumb_children, get_new_json
 from generator.utils.write_xml import json_to_xml, write_xml
 
+logger = logging.getLogger(__name__)
+
 
 class XMLPageViewset(
     mixins.CreateModelMixin,
@@ -66,16 +69,18 @@ class XMLPageViewset(
         """
 
         if pk is None:
-            return Response({'error': 'Bad Request'}, status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Bad request'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             xml_page_obj = XMLPage.objects.get(pk=pk)
         except XMLPage.DoesNotExist:
             return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         except ValueError as ve:
-            return Response({'error': f'{ve}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('Invalid pk in XMLPageViewset.retrieve: %s', ve)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
         except AttributeError as ae:
-            return Response({'error': f'{ae}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('AttributeError in XMLPageViewset.retrieve: %s', ae)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
 
         self.check_object_permissions(request, xml_page_obj)
 
@@ -162,7 +167,8 @@ class XMLPageViewset(
                 write_xml(json_result, xml_page_obj.draft_file.path)
 
         except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logger.error('Failed to create XMLPage: %s', e)
+            return Response({'msg': 'Failed to create page'}, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = XMLPageSerializer(xml_page_obj, many=False, context={'request': request})
 
@@ -208,7 +214,8 @@ class XMLPageViewset(
                     xml_page_obj.save()
                 write_xml(page_data, xml_page_obj.draft_file.path)
         except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logger.error('Failed to save page data for page %s: %s', pk, e)
+            return Response({'msg': 'Failed to save page data'}, status=status.HTTP_400_BAD_REQUEST)
 
         EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
 
@@ -279,19 +286,19 @@ class XMLPageViewset(
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         log_queryset = xmlpage.page_logs.all()
         self.check_object_permissions(request, xmlpage)
         serializer = EditLogSerializer(log_queryset, many=True)
-        return Response(serializer.data, status.HTTP_200_OK)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
     @action(methods=['get'], detail=True, name='get_logs')
     def get_shorturls(self, request, pk):
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'Invalid XMLPage id'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Invalid XMLPage id'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, xmlpage)
         shorturls = xmlpage.shorturl.all().order_by('-id')
         serializer = ShortUrlRetrieveSerializer(shorturls, many=True)
@@ -302,7 +309,7 @@ class XMLPageViewset(
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, xmlpage)
         response = []
@@ -334,7 +341,7 @@ class XMLPageViewset(
                 entry['last_log'] = None
             response.append(entry)
 
-        return Response(response, status.HTTP_200_OK)
+        return Response(response, status=status.HTTP_200_OK)
 
     @action(methods=['post'], detail=True, name='duplicate_page')
     def duplicate_page(self, request, pk):
@@ -342,11 +349,11 @@ class XMLPageViewset(
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         node_maintainer = xmlpage.get_node_maintainers_permissions.filter(user=request.user).exists()
         if not node_maintainer and not request.user.is_chakra_admin:
-            return Response({'error': 'You do not have permission to duplicate a page'}, status.HTTP_401_UNAUTHORIZED)
+            return Response({'msg': 'You do not have permission to duplicate a page'}, status=status.HTTP_403_FORBIDDEN)
 
         title = request.data.get('title', None)
 
@@ -382,7 +389,8 @@ class XMLPageViewset(
         tree.write(path_duplicate_file)
 
         return Response(
-            {'message': 'Page duplicated successfully', 'duplicate_id': duplicate_xmlpage.id}, status.HTTP_201_CREATED
+            {'msg': 'Page duplicated successfully', 'duplicate_id': duplicate_xmlpage.id},
+            status=status.HTTP_201_CREATED,
         )
 
     @action(methods=['get'], detail=True, name='get_link')
@@ -391,11 +399,13 @@ class XMLPageViewset(
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         except ValueError as ve:
-            return Response({'error': f'{ve}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('Invalid pk in page_info: %s', ve)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
         except AttributeError as ae:
-            return Response({'error': f'{ae}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('AttributeError in page_info: %s', ae)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
 
         node_maintainer = xmlpage.get_node_maintainers_permissions.filter(user=request.user).exists()
         page_maintainer = xmlpage.page_maintainers.filter(user=request.user).exists()
@@ -409,29 +419,30 @@ class XMLPageViewset(
                 'title': xmlpage.title,
                 'folder': folder.id if folder else None,
             }
-            return Response(data, status.HTTP_200_OK)
+            return Response(data, status=status.HTTP_200_OK)
 
-        return Response({'error': 'You do not have permission to perform this action'}, status.HTTP_401_UNAUTHORIZED)
+        return Response({'msg': 'You do not have permission to perform this action'}, status=status.HTTP_403_FORBIDDEN)
 
     @action(methods=['get'], detail=True, url_name='restore_publish', url_path='restore_publish')
     def restore_publish(self, request, pk):
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, xmlpage)
 
         if xmlpage.file is None:
-            return Response({'msg': 'Page has not been published yet'}, status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Page has not been published yet'}, status=status.HTTP_400_BAD_REQUEST)
 
         if xmlpage.draft_file is None:
             return Response({'msg': 'Page is already at latest published version'}, status=status.HTTP_400_BAD_REQUEST)
         try:
             xmlpage.draft_file.delete()
             xmlpage.draft_file = None
-        except:
-            return Response({'msg': 'Page restoring failed'})
+        except Exception as e:
+            logger.error('Failed to restore page %s: %s', pk, e)
+            return Response({'msg': 'Page restoring failed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response({'msg': 'Page restored to previous published version'}, status=status.HTTP_200_OK)
 
@@ -441,7 +452,7 @@ class XMLPageViewset(
         try:
             xml_page_obj = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, xml_page_obj)
 
@@ -459,7 +470,8 @@ class XMLPageViewset(
         try:
             tree = ET.parse((xml_page_obj.draft_file or xml_page_obj.file).path)
         except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logger.error('Failed to update head for page %s: %s', pk, e)
+            return Response({'msg': 'Failed to update page head'}, status=status.HTTP_400_BAD_REQUEST)
 
         root = tree.getroot()
 
@@ -510,11 +522,13 @@ class XMLPageViewset(
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         except ValueError as ve:
-            return Response({'error': f'{ve}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('Invalid pk in get_eng_json: %s', ve)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
         except AttributeError as ae:
-            return Response({'error': f'{ae}'}, status.HTTP_404_NOT_FOUND)
+            logger.warning('AttributeError in get_eng_json: %s', ae)
+            return Response({'msg': 'Invalid page ID'}, status=status.HTTP_400_BAD_REQUEST)
 
         self.check_object_permissions(request, xmlpage)
 
@@ -546,7 +560,7 @@ class XMLPageViewset(
         try:
             xmlpage = XMLPage.objects.get(id=int(pk))
         except XMLPage.DoesNotExist:
-            return Response({'error': 'XMLPage does not exist'}, status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, xmlpage)
 
@@ -590,16 +604,17 @@ class XMLPageViewset(
                 task = AsyncResult(cache.get(str(pk)))
                 data = task.result or task.state
                 if data == 'PENDING':
-                    return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
+                    return Response({'msg': 'Page conversion is already in progress'}, status=status.HTTP_200_OK)
 
             task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
             cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)
 
         except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            logger.error('Failed to start Hindi conversion for page %s: %s', pk, e)
+            return Response({'msg': 'Failed to start page conversion'}, status=status.HTTP_400_BAD_REQUEST)
 
         EditLog.objects.create(user=request.user, page=xmlpage, action=MODIFIED)
-        return Response({'msg': 'Page Conversion Initiated'}, status=status.HTTP_200_OK)
+        return Response({'msg': 'Page conversion initiated'}, status=status.HTTP_200_OK)
 
 
 class KeyWordsFacultyProfileView(APIView):
@@ -630,7 +645,7 @@ class KeyWordsFacultyProfileView(APIView):
             try:
                 return Response(data, status=status.HTTP_200_OK)
             except Exception:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data='Something went wrong. Try again')
+                return Response({'msg': 'Something went wrong. Try again'}, status=status.HTTP_400_BAD_REQUEST)
 
         if action == 'put':
             keys = request.data.get('keyword', None)
@@ -661,6 +676,6 @@ class KeyWordsFacultyProfileView(APIView):
                 data['id'] = 1
                 return Response(data, status=status.HTTP_201_CREATED)
             except Exception:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data='Something went wrong. Try again')
+                return Response({'msg': 'Something went wrong. Try again'}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response({'msg': 'Action not supported'}, status=status.HTTP_400_BAD_REQUEST)

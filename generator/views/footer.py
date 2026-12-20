@@ -55,12 +55,12 @@ class FooterViewSet(ModelViewSet):
         Get a specific footer config by ID.
         """
         if pk is None:
-            return Response({'error': 'Footer ID not given'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Footer ID not given'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             footer = Footer.objects.get(id=pk)
         except Footer.DoesNotExist:
-            return Response({'error': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, footer)
         return Response(FooterSerializer(footer).data, status=status.HTTP_200_OK)
@@ -72,18 +72,18 @@ class FooterViewSet(ModelViewSet):
         folder_id = request.data.get('folder')
 
         if not folder_id:
-            return Response({'error': 'Folder ID is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder ID is required'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Check if folder exists
         try:
             folder = Folder.objects.get(id=folder_id)
         except Folder.DoesNotExist:
-            return Response({'error': 'Folder does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Folder does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         # Check if footer config already exists for this folder
         if Footer.objects.filter(folder=folder).exists():
             return Response(
-                {'error': 'Footer config already exists for this folder. Use PUT to update.'},
+                {'msg': 'Footer config already exists for this folder. Use PUT to update.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -100,7 +100,7 @@ class FooterViewSet(ModelViewSet):
         try:
             footer = Footer.objects.get(id=pk)
         except Footer.DoesNotExist:
-            return Response({'error': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, footer)
 
@@ -117,14 +117,12 @@ class FooterViewSet(ModelViewSet):
         try:
             footer = Footer.objects.get(id=pk)
         except Footer.DoesNotExist:
-            return Response({'error': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            return Response({'msg': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, footer)
         footer.delete()
 
-        return Response(
-            {'message': 'Footer config deleted. Folder will use default footer.'}, status=status.HTTP_200_OK
-        )
+        return Response({'msg': 'Footer config deleted. Folder will use default footer.'}, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['get'], url_path='by-folder/(?P<folder_id>[^/.]+)')
     def by_folder(self, request, folder_id=None):
@@ -133,7 +131,7 @@ class FooterViewSet(ModelViewSet):
         GET /generator/footer/by-folder/{folder_id}/
         """
         if not folder_id:
-            return Response({'error': 'Folder ID is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Folder ID is required'}, status=status.HTTP_400_BAD_REQUEST)
 
         config = Footer.get_footer_config_by_folder(folder_id)
 
@@ -150,7 +148,7 @@ class FooterViewSet(ModelViewSet):
         GET /generator/footer/by-page/{page_id}/
         """
         if not page_id:
-            return Response({'error': 'Page ID is required'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'msg': 'Page ID is required'}, status=status.HTTP_400_BAD_REQUEST)
 
         config = Footer.get_footer_config(page_id)
 
