@@ -30,10 +30,10 @@ def unindex_page(xml_page_pk):
 
 
 @shared_task
-def write_xml_hindi(page_data: dict, path: str, page_pk: str):
+def write_xml_hindi(page_data: dict, path: str, page_pk: str, user_id=None):
     from generator.utils.write_xml import write_xml
 
-    write_xml(page_data, path, is_hindi=True)
+    write_xml(page_data, path, is_hindi=True, user_id=user_id)
     cache.delete(page_pk)
 
 

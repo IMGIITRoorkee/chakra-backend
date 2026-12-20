@@ -13,6 +13,8 @@ cbor2==6.3.0
 celery==5.5.3
 certifi==2026.11.20
 cffi==2.0.0
+channels==4.2.2
+channels-redis==4.2.1
 chardet==3.0.4
 charset-normalizer==3.5.3
 click==8.5.1
@@ -117,6 +119,8 @@ cbor2==6.3.0
 celery==5.5.3
 certifi==2026.11.20
 cffi==2.0.0
+channels==4.2.2
+channels-redis==4.2.1
 chardet==3.0.4
 charset-normalizer==3.5.3
 click==8.5.1

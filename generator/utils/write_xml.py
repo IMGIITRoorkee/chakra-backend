@@ -3,6 +3,8 @@ import urllib.parse
 from urllib.parse import urlparse, urlunparse
 
 import requests
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from django.core.validators import URLValidator
 from lxml import etree as ET
 
@@ -147,7 +149,18 @@ def to_hindi(innerText: str) -> str:
         return translated_response
 
 
-def json_to_xml(data: dict, is_hindi=False):
+processed_nodes = 0
+
+
+def track_progress(user_id, total_nodes: int):
+    global processed_nodes
+    processed_nodes += 1
+    progress = {'done': processed_nodes, 'total': total_nodes}
+    channel_layer = get_channel_layer()
+    async_to_sync(channel_layer.group_send)(str(user_id), {'type': 'send_progress', 'message': progress})
+
+
+def json_to_xml(data: dict, is_hindi=False, user_id=None, total_nodes=None):
     """Converts JSON dict into xml_element recursively with top down parsing
 
     Args:
@@ -184,24 +197,42 @@ def json_to_xml(data: dict, is_hindi=False):
             root.text = to_hindi(innerText=innerText)
         else:
             root.text = innerText
-    except Exception as e:
-        print(e)
+    except Exception:
         root.text = innerText
 
+    if user_id is not None:
+        track_progress(user_id, total_nodes)
     for child in data.get('children', []):
-        root.append(json_to_xml(child, is_hindi))
-
+        root.append(json_to_xml(child, is_hindi, user_id, total_nodes))
     return root
 
 
-def write_xml(data: dict, path: str, is_hindi=False):
+def count_nodes(data: dict):
+    nodes = 0
+    children = data.get('children', [])
+    for child in children:
+        nodes += count_nodes(child)
+    return nodes + 1
+
+
+def write_xml(data: dict, path: str, is_hindi=False, user_id=None):
     """Converts data into XML and writes in file at path
 
     Args:
         data (dict): JSON data dictionary
         path (str): path to store the XMLFile
     """
-    xml_tree = json_to_xml(data, is_hindi)
+    if user_id is None:
+        xml_tree = json_to_xml(data, is_hindi)
+    else:
+        total_nodes = count_nodes(data)
+        global processed_nodes
+        processed_nodes = 0
+
+        xml_tree = json_to_xml(data, is_hindi, user_id, total_nodes)
+
+        channel_layer = get_channel_layer()
+        async_to_sync(channel_layer.group_send)(str(user_id), {'type': 'disconnect'})
 
     ET.indent(xml_tree, space='    ')
     with open(path, 'wb') as file:

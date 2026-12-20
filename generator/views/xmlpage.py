@@ -551,6 +551,7 @@ class XMLPageViewset(
         self.check_object_permissions(request, xmlpage)
 
         page_data, _ = json_from_file(xmlpage.draft_file.path if xmlpage.draft_file else xmlpage.file.path)
+        user_id = request.user.id
 
         if not page_data:
             return Response({'msg': 'Error reading xml file'}, status=status.HTTP_400_BAD_REQUEST)
@@ -592,7 +593,7 @@ class XMLPageViewset(
                 if data == 'PENDING':
                     return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
 
-            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
+            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk), user_id)
             cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)
 
         except Exception as e:

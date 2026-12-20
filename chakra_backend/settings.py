@@ -40,6 +40,7 @@ ALLOWED_HOSTS = [host.strip() for host in env('ALLOWED_HOSTS', default='').split
 # Application definition
 
 INSTALLED_APPS = [
+    'daphne',
     'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
@@ -92,8 +93,17 @@ TEMPLATES = [
     },
 ]
 
+ASGI_APPLICATION = 'chakra_backend.asgi.application'
 WSGI_APPLICATION = 'chakra_backend.wsgi.application'
 
+CHANNEL_LAYERS = {
+    'default': {
+        'BACKEND': 'channels_redis.core.RedisChannelLayer',
+        'CONFIG': {
+            'hosts': [('localhost', 6379)],
+        },
+    },
+}
 
 DATABASES = {
     'default': {
