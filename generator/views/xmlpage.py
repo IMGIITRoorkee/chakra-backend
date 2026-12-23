@@ -1,7 +1,6 @@
 import os
 import shutil
 from functools import partial
-from hashlib import sha256
 
 from celery.result import AsyncResult
 from django.core.cache import cache
@@ -38,7 +37,7 @@ from generator.serializers.xmlpage import XMLPageSerializer
 from generator.tasks import unindex_page, write_xml_hindi
 from generator.utils.get_faculty_details import get_faculty_details
 from generator.utils.head_component import get_head_component
-from generator.utils.images import page_images
+from generator.utils.page_assets import sync_page_images
 from generator.utils.parse_xml import json_from_file, parse_xml_file
 from generator.utils.write_meta import get_breadcrumb_children, get_new_json
 from generator.utils.write_xml import json_to_xml, write_xml
@@ -168,6 +167,7 @@ class XMLPageViewset(
                 Permission.objects.bulk_create(permission_objs)
                 json_result = get_new_json(description=description, xml_page=xml_page_obj, template_id=template_id)
                 write_xml(json_result, xml_page_obj.draft_file.path)
+                sync_page_images(xml_page_obj)
 
         except Exception as e:
             return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -215,6 +215,7 @@ class XMLPageViewset(
                     xml_page_obj.draft_file = draft_file
                     xml_page_obj.save()
                 write_xml(page_data, xml_page_obj.draft_file.path)
+                sync_page_images(xml_page_obj)
         except Exception as e:
             return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -233,24 +234,7 @@ class XMLPageViewset(
 
         self.check_object_permissions(request, xml_page_obj)
 
-        # Remove images from XML as well as HTML folder
-
-        xml_node = xml_page_obj.get_folder.path
-        xml_node_images = xml_node + '/assets/'
-
-        for image in os.listdir(xml_node_images):
-            if image.startswith(sha256(str(pk).encode('utf-8')).hexdigest()):
-                image_path = os.path.join(xml_node_images, image)
-                os.remove(image_path)
-
         if xml_page_obj.page:
-            html_node = xml_page_obj.page.file.folder.path
-            html_node_images = html_node + '/assets/'
-            for image in os.listdir(html_node_images):
-                if image.startswith(sha256(f'{str(pk)}'.encode('utf-8')).hexdigest()):
-                    image_path = os.path.join(html_node_images, image)
-                    os.remove(image_path)
-
             # Deleting the html file cascades to Page, but XMLPage.page is SET_NULL, so the
             # XMLPage row outlives its Page and has to be deleted explicitly below.
             if xml_page_obj.draft_file:
@@ -393,6 +377,7 @@ class XMLPageViewset(
             image.set('src', '')
 
         tree.write(path_duplicate_file)
+        sync_page_images(duplicate_xmlpage)
 
         return Response(
             {'message': 'Page duplicated successfully', 'duplicate_id': duplicate_xmlpage.id}, status.HTTP_201_CREATED
@@ -443,6 +428,7 @@ class XMLPageViewset(
         try:
             xmlpage.draft_file.delete()
             xmlpage.draft_file = None
+            sync_page_images(xmlpage)
         except:
             return Response({'msg': 'Page restoring failed'})
 
@@ -513,6 +499,7 @@ class XMLPageViewset(
                 )
                 xml_page_obj.save()
             tree.write(xml_page_obj.draft_file.path)
+            sync_page_images(xml_page_obj)
         EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
         json_file, id = json_from_file(xml_page_obj.draft_file.path)
         return Response(data={'json': json_file, 'body_id': json_file['children'][1]['id']}, status=status.HTTP_200_OK)
@@ -586,18 +573,6 @@ class XMLPageViewset(
                 )
                 xml_page_hindi_obj.draft_file = draft_file
                 xml_page_hindi_obj.save()
-                xml_node = xmlpage.get_folder.path
-                xml_node_images = os.path.join(xml_node, 'assets')
-                xml_hindi_node_images = os.path.join(hindi_folder.path, 'assets')
-                if not os.path.isdir(xml_hindi_node_images):
-                    os.makedirs(xml_hindi_node_images)
-
-                xml_path = (xmlpage.draft_file or xmlpage.file).path
-                for image in page_images(xml_path, xml_node_images, xmlpage.pk):
-                    source = os.path.join(xml_node_images, image)
-                    destination = os.path.join(xml_hindi_node_images, image)
-                    if os.path.isfile(source):
-                        shutil.copyfile(source, destination)
 
             if cache.get(str(pk)):
                 task = AsyncResult(cache.get(str(pk)))
@@ -605,7 +580,8 @@ class XMLPageViewset(
                 if data == 'PENDING':
                     return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
 
-            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
+            sync_page_images(xml_page_hindi_obj, incoming=xmlpage.draft_file or xmlpage.file)
+            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk), xml_page_hindi_obj.pk)
             cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)
 
         except Exception as e:

@@ -1,11 +1,12 @@
 import io
 import os
 import shutil
-from hashlib import sha256
+from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
 from PIL import Image
@@ -16,7 +17,7 @@ from chakra_auth.constants import PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
-from generator.models import XMLPage
+from generator.models import Asset, XMLPage
 from generator.utils.images import MAX_WIDTH, is_convertible, stored_image_name, to_webp
 
 
@@ -189,10 +190,11 @@ class ImageUploadTests(APITestCase):
         self.root = Folder.objects.create(folder_name='XML', parent=None)
         self.node = Folder.objects.create(folder_name='CSE', parent=self.root)
 
-        self.assets = os.path.join(self.node.path, 'assets')
+        self.assets = os.path.join(settings.MEDIA_ROOT, 'assets')
         os.makedirs(self.assets, exist_ok=True)
 
         xml_file = create_file(self.node, 'index.xml')
+        Path(xml_file.path).write_text('<HTML/>')
         self.page = XMLPage.objects.create(title='index', file=xml_file)
         Permission.objects.create(
             user=self.user,
@@ -221,7 +223,7 @@ class ImageUploadTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         stored = os.listdir(self.assets)
         self.assertEqual(len(stored), 1)
-        self.assertTrue(stored[0].endswith('_photo.webp'), stored[0])
+        self.assertTrue(stored[0].endswith('.webp'), stored[0])
         with open(os.path.join(self.assets, stored[0]), 'rb') as handle:
             self.assertEqual(Image.open(handle).format, 'WEBP')
 
@@ -229,14 +231,14 @@ class ImageUploadTests(APITestCase):
         response = self.upload('photo.png', make_image())
         value = response.data['image']['value']
         stored = os.listdir(self.assets)[0]
-        self.assertEqual(value, os.path.join('./assets/', stored))
+        self.assertEqual(value, os.path.join(settings.MEDIA_URL, 'assets', stored))
 
     def test_unconvertible_type_is_stored_unchanged(self):
         payload = make_animated_gif()
         response = self.upload('anim.gif', payload, content_type='image/gif')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         stored = os.listdir(self.assets)[0]
-        self.assertTrue(stored.endswith('_anim.gif'), stored)
+        self.assertTrue(stored.endswith('.gif'), stored)
         with open(os.path.join(self.assets, stored), 'rb') as handle:
             self.assertEqual(handle.read(), payload)
 
@@ -262,7 +264,7 @@ class ImageUploadTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         stored = os.listdir(self.assets)
         self.assertEqual(len(stored), 1)
-        self.assertTrue(stored[0].endswith('_page.webp'), stored[0])
+        self.assertTrue(stored[0].endswith('.webp'), stored[0])
         self.assertEqual(response.data['image']['label'], 'page.webp')
 
     def test_stored_suffix_follows_the_content_for_unconverted_images(self):
@@ -272,26 +274,47 @@ class ImageUploadTests(APITestCase):
             self.assertEqual(response.status_code, status.HTTP_201_CREATED, name)
             stored = os.listdir(self.assets)
             self.assertEqual(len(stored), 1)
-            self.assertTrue(stored[0].endswith('_anim.gif'), stored[0])
-            self.assertEqual(response.data['image']['value'], os.path.join('./assets/', stored[0]))
-            os.remove(os.path.join(self.assets, stored[0]))
+            self.assertTrue(stored[0].endswith('.gif'), stored[0])
+            self.assertEqual(response.data['image']['value'], os.path.join(settings.MEDIA_URL, 'assets', stored[0]))
+            with self.captureOnCommitCallbacks(execute=True):
+                deleted = self.client.delete(f'/generator/image/?xml_page_pk={self.page.pk}&image_name=anim.gif')
+            self.assertEqual(deleted.status_code, status.HTTP_200_OK)
+            self.assertEqual(os.listdir(self.assets), [])
 
     def test_stored_suffix_follows_the_content_when_conversion_fails(self):
         with patch('generator.views.image.to_webp', side_effect=ValueError):
             response = self.upload('photo.js', make_image(fmt='JPEG'), content_type='text/javascript')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         stored = os.listdir(self.assets)[0]
-        self.assertTrue(stored.endswith('_photo.jpg'), stored)
+        self.assertTrue(stored.endswith('.jpg'), stored)
 
     def test_matching_suffix_is_kept(self):
         response = self.upload('icon.bmp', make_image(fmt='BMP'), content_type='image/bmp')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertTrue(os.listdir(self.assets)[0].endswith('_icon.bmp'))
+        self.assertTrue(os.listdir(self.assets)[0].endswith('.bmp'))
 
     def test_image_format_outside_the_accepted_list_is_rejected(self):
         response = self.upload('photo.png', make_image(fmt='PPM'))
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(os.listdir(self.assets), [])
+
+    def test_same_payload_with_two_labels_is_stored_once(self):
+        first = self.upload('first.png', make_image()).data['image']
+        second = self.upload('second.png', make_image()).data['image']
+        self.assertEqual(first['value'], second['value'])
+        self.assertEqual(self.page.images.count(), 2)
+        self.assertEqual(Asset.objects.count(), 1)
+        self.assertEqual(len(os.listdir(self.assets)), 1)
+        self.assertFalse(Path(self.node.path, 'assets').exists())
+
+    def test_same_label_on_another_page_can_have_different_bytes(self):
+        first = self.upload('photo.png', make_image()).data['image']
+        other = XMLPage.objects.create(title='other', file=create_file(self.node, 'other.xml'))
+        Permission.objects.create(user=self.user, content_object=other, role=PAGE_MAINTAINER)
+        self.page = other
+        second = self.upload('photo.png', make_image(colour=(0, 0, 0))).data['image']
+        self.assertNotEqual(first['value'], second['value'])
+        self.assertEqual(len(os.listdir(self.assets)), 2)
 
 
 class ImageListTests(APITestCase):
@@ -303,14 +326,13 @@ class ImageListTests(APITestCase):
         Folder.objects.create(folder_name='HTML', parent=None)
         self.node = Folder.objects.create(folder_name='CSE', parent=xml_root)
 
-        self.assets = os.path.join(self.node.path, 'assets')
+        self.assets = os.path.join(settings.MEDIA_ROOT, 'assets')
         os.makedirs(self.assets, exist_ok=True)
 
         draft = create_file(self.node, 'index.xml.draft')
         with open(draft.path, 'w') as handle:
             handle.write('<page></page>')
         self.page = XMLPage.objects.create(title='index', draft_file=draft)
-        self.prefix = sha256(str(self.page.pk).encode('utf-8')).hexdigest()
         Permission.objects.create(
             user=self.user,
             content_type=ContentType.objects.get_for_model(XMLPage),
@@ -326,9 +348,10 @@ class ImageListTests(APITestCase):
                 if os.path.isdir(path):
                     shutil.rmtree(path, ignore_errors=True)
 
-    def add(self, name, prefix=None):
-        with open(os.path.join(self.assets, f'{prefix or self.prefix}_{name}'), 'wb') as handle:
-            handle.write(make_image(size=(4, 4)))
+    def add(self, name, page=None):
+        payload = make_image(size=(4, 4), fmt='JPEG' if name.endswith('.jpg') else 'PNG')
+        asset = Asset.store(ContentFile(payload), name)
+        return (page or self.page).images.create(asset=asset, name=name, uploaded=True)
 
     def publish(self):
         # Same choice as PublishView: publish the draft if any, else republish.
@@ -358,7 +381,7 @@ class ImageListTests(APITestCase):
         self.add('logo.png')
         self.add('banner.jpg')
         self.publish()
-        self.assertEqual(sorted(os.listdir(self.html_assets)), sorted(os.listdir(self.assets)))
+        self.assertFalse(os.path.exists(self.html_assets))
         self.assertEqual(self.labels(), ['banner.jpg', 'logo.png'])
 
     def test_republished_page_lists_each_image_once(self):
@@ -374,8 +397,7 @@ class ImageListTests(APITestCase):
         self.publish()
         response = self.client.delete(f'/generator/image/?xml_page_pk={self.page.pk}&image_name=logo.png')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        # The published copy stays until the next publish, but must not be offered.
-        self.assertIn(f'{self.prefix}_logo.png', os.listdir(self.html_assets))
+        self.assertFalse(os.path.exists(self.html_assets))
         self.assertEqual(self.labels(), ['banner.jpg'])
 
     def test_uploaded_image_is_listed_once_after_publish(self):
@@ -388,9 +410,9 @@ class ImageListTests(APITestCase):
         self.assertEqual(self.labels(), ['logo.webp'])
 
     def test_entry_value_carries_the_stored_filename(self):
-        self.add('logo.png')
+        image = self.add('logo.png')
         self.publish()
-        entry = {'value': f'./assets/{self.prefix}_logo.png', 'key': 'logo.png', 'label': 'logo.png'}
+        entry = {'value': image.asset.file.url, 'key': 'logo.png', 'label': 'logo.png'}
         self.assertEqual(self.images().data['images'], [entry])
 
     def test_underscores_in_the_name_are_kept(self):
@@ -399,12 +421,12 @@ class ImageListTests(APITestCase):
 
     def test_images_for_other_pages_are_ignored(self):
         self.add('logo.png')
-        self.add('other.png', prefix=sha256(str(self.page.pk + 1).encode('utf-8')).hexdigest())
+        self.add('other.png', page=XMLPage.objects.create(title='other'))
         self.assertEqual(self.labels(), ['logo.png'])
 
     def test_directories_are_ignored(self):
         self.add('logo.png')
-        os.makedirs(os.path.join(self.assets, f'{self.prefix}_folder'))
+        os.makedirs(os.path.join(self.assets, 'folder'))
         self.assertEqual(self.labels(), ['logo.png'])
 
     def test_page_without_images_returns_an_empty_list(self):
