@@ -9,12 +9,13 @@ from urllib.parse import unquote
 
 from django.conf import settings
 from django.core.files import File
+from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from PIL import Image
 
 from generator.models import Asset, XMLPage
-from generator.utils.images import page_images, stored_image_name
+from generator.utils.images import is_convertible, page_images, stored_image_name, to_webp
 from generator.utils.page_assets import attach_image
 
 PREFIX = re.compile(r'^[0-9a-f]{64}_')
@@ -144,7 +145,15 @@ class Command(BaseCommand):
         self.sources += 1
         if self.dry_run:
             return source.name
+        payload = None
+        if is_convertible(label):
+            try:
+                payload = to_webp(source)
+            except Exception:
+                payload = None
         with transaction.atomic(), source.open('rb') as handle:
-            asset = Asset.store(File(handle), label)
+            content = ContentFile(payload) if payload is not None else File(handle)
+            stored_name = str(Path(label).with_suffix('.webp')) if payload is not None else label
+            asset = Asset.store(content, stored_name)
             attach_image(page, asset, label, uploaded=True)
             return asset.file.url

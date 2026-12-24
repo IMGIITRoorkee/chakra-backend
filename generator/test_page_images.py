@@ -11,6 +11,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.db import transaction
 from django.test import override_settings
+from PIL import Image
 from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
@@ -20,7 +21,7 @@ from filemanager.utils.file import create_file
 from generator.models import Asset, Menu, Page, XMLPage
 from generator.tasks import write_xml_hindi
 from generator.test_images import make_image
-from generator.utils.images import page_images
+from generator.utils.images import page_images, to_webp
 from generator.utils.page_assets import sync_page_images
 
 LOCMEM = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
@@ -133,12 +134,35 @@ class MigratePageImagesTests(PageImagesTestMixin, APITestCase):
         self.assertEqual(html.read_text(), expected)
         self.assertEqual(
             Path(settings.MEDIA_ROOT, value.removeprefix('/media/')).read_bytes(),
-            Path(self.xml_assets, self.old).read_bytes(),
+            to_webp(Path(self.xml_assets, self.old)),
         )
         self.assertIn('0 documents', self.migrate())
         self.assertEqual(self.listed(), images)
         self.assertEqual(Asset.objects.count(), 3)
         self.assertEqual(len(os.listdir(Path(settings.MEDIA_ROOT, 'assets'))), 3)
+
+    def test_converts_legacy_png_to_webp(self):
+        source = Path(self.xml_assets, 'unrelated.png')
+        original = source.read_bytes()
+        Path(self.page.file.path).write_text('<HTML><Image src="./assets/unrelated.png"/></HTML>')
+        self.migrate()
+        asset = self.page.images.get(name='unrelated.png').asset
+        self.assertTrue(asset.file.name.endswith('.webp'))
+        with Image.open(asset.file.path) as image:
+            self.assertEqual(image.format, 'WEBP')
+        self.assertIn(asset.file.url, Path(self.page.file.path).read_text())
+        self.assertEqual(source.read_bytes(), original)
+
+    @patch('generator.management.commands.migrate_central_images.to_webp', side_effect=OSError)
+    def test_keeps_original_when_conversion_fails(self, convert):
+        source = Path(self.xml_assets, 'unrelated.png')
+        Path(self.page.file.path).write_text('<HTML><Image src="./assets/unrelated.png"/></HTML>')
+        self.migrate()
+        asset = self.page.images.get(name='unrelated.png').asset
+        self.assertTrue(asset.file.name.endswith('.png'))
+        self.assertEqual(Path(asset.file.path).read_bytes(), source.read_bytes())
+        self.assertIn(asset.file.url, Path(self.page.file.path).read_text())
+        convert.assert_called()
 
     @override_settings(MEDIA_URL='https://cdn.example.org/media/')
     def test_numeric_xml_entities_and_custom_media_host(self):
