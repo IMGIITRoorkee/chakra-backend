@@ -8,10 +8,6 @@ extend-exclude = ["venv", "migrations", "__pycache__", "static_files", "media_fi
 select = ["E", "F", "W", "I"]
 ignore = ["E722", "F403", "F405", "W291"]
 
-[tool.ruff.lint.isort]
-# Repo packages ruff cannot infer as first-party from the layout alone
-known-first-party = ["scripts"]
-
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 
@@ -33,7 +29,6 @@ omit = [
     "venv/*",
     "static_files/*",
     "media_files/*",
-    "scripts/*",
     "manage.py",
 ]
 
