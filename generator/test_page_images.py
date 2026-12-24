@@ -15,6 +15,7 @@ from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import Page, XMLPage
 from generator.utils.images import page_images
+from generator.utils.parse_xml import parse_xml_file
 
 LOCMEM = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 OLD_PREFIX = sha256(b'6776').hexdigest()  # images saved while the page had another pk
@@ -143,3 +144,81 @@ class PublishReferencedImageTests(PageImagesTestMixin, APITestCase):
 
         self.assertTrue(ok, msg)
         self.assertEqual(sorted(os.listdir(self.html_assets)), sorted([self.own, self.old]))
+
+
+class DuplicatePageImageTests(PageImagesTestMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.write_image(self.own, b'own')
+        self.write_image(self.old, b'old')
+        self.client.force_authenticate(user=grant(self.xml_folder, NODE_MAINTAINER, Folder))
+
+    def write_image(self, name, data):
+        self.write(os.path.join(self.xml_assets, name), data)
+
+    def write_body(self, body):
+        self.write(self.page.file.path, f'<HTML><Body>{body}</Body></HTML>'.encode())
+
+    def duplicate(self):
+        response = self.client.post(f'/generator/xml_pages/{self.page.pk}/duplicate_page/', {'title': 'Copy'})
+        self.assertEqual(response.status_code, 201, response.data)
+        copy = XMLPage.objects.get(pk=response.data['duplicate_id'])
+        self.prefix = sha256(str(copy.pk).encode()).hexdigest()
+        return copy
+
+    def sources(self, page):
+        return [element.get('src') for element in parse_xml_file(page.draft_file.path).iter('Image', 'FluidImage')]
+
+    def contents(self, sources):
+        data = []
+        for source in sources:
+            with open(os.path.join(self.xml_folder.path, source), 'rb') as handle:
+                data.append(handle.read())
+        return data
+
+    def test_copy_shows_the_same_images_under_its_own_prefix(self):
+        self.write_body(f'<Image src="./assets/{self.own}"/><FluidImage src="./assets/{self.old}"/>')
+
+        sources = self.sources(self.duplicate())
+
+        self.assertEqual(sources, [f'./assets/{self.prefix}_new.webp', f'./assets/{self.prefix}_head image.jpg'])
+        self.assertEqual(self.contents(sources), [b'own', b'old'])
+
+    def test_deleting_the_original_keeps_the_images_of_the_copy(self):
+        self.write_body(f'<Image src="./assets/{self.own}"/>')
+        copy = self.duplicate()
+
+        response = self.client.delete(f'/generator/xml_pages/{self.page.pk}/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(os.path.exists(os.path.join(self.xml_assets, self.own)))
+        self.assertEqual(self.contents(self.sources(copy)), [b'own'])
+
+    def test_deleting_the_copy_keeps_the_images_of_the_original(self):
+        copy = self.duplicate()
+
+        response = self.client.delete(f'/generator/xml_pages/{copy.pk}/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(sorted(os.listdir(self.xml_assets)), sorted([self.own, self.old, 'unrelated.png']))
+
+    def test_only_a_missing_image_is_blanked(self):
+        self.write_body(
+            f'<Image src="./assets/gone.png"/><Image src="./assets/{self.own}"/>'
+            '<Image src="https://iitr.ac.in/logo.png"/>'
+        )
+
+        self.assertEqual(
+            self.sources(self.duplicate()),
+            ['', f'./assets/{self.prefix}_new.webp', 'https://iitr.ac.in/logo.png'],
+        )
+
+    def test_images_with_the_same_name_stay_apart(self):
+        older = OLD_PREFIX + '_new.webp'
+        self.write_image(older, b'older')
+        self.write_body(f'<Image src="./assets/{older}"/><Image src="./assets/{self.own}"/>')
+
+        sources = self.sources(self.duplicate())
+
+        self.assertEqual(sources, [f'./assets/{self.prefix}_new_2.webp', f'./assets/{self.prefix}_new.webp'])
+        self.assertEqual(self.contents(sources), [b'older', b'own'])

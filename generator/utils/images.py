@@ -2,6 +2,8 @@
 
 import io
 import os
+import re
+import shutil
 from hashlib import sha256
 
 from lxml import etree as ET
@@ -14,6 +16,7 @@ WEBP_QUALITY = 82
 CONVERTIBLE_SUFFIXES = {'.png', '.jpg', '.jpeg'}
 ALPHA_MODES = {'RGBA', 'LA', 'PA'}
 ASSET_REF_PREFIX = './assets/'  # how page XML points at its uploaded images
+PAGE_PREFIX = re.compile(r'^[0-9a-f]{64}_')  # sha256 of the pk of the page an image was uploaded to
 
 # Suffixes an upload may be stored under, by detected format. The first is the default.
 FORMAT_SUFFIXES = {
@@ -92,3 +95,39 @@ def _referenced_assets(xml_path):
         for value in element.attrib.values()
         if value.startswith(ASSET_REF_PREFIX)
     }
+
+
+def copy_page_images(xml_path, assets_dir, source_pk, target_pk):
+    """Copy a page's images inside assets_dir under another page's prefix. Returns {old name: new name}."""
+    own_prefix = sha256(str(source_pk).encode('utf-8')).hexdigest()
+    copies = {}
+    # Own images go first, so on a name clash the one saved under an older pk gets the number.
+    names = page_images(xml_path, assets_dir, source_pk)
+    for name in sorted(names, key=lambda name: (not name.startswith(own_prefix), name)):
+        source = os.path.join(assets_dir, name)
+        if os.path.isfile(source):
+            copies[name] = _free_image_name(assets_dir, PAGE_PREFIX.sub('', name), target_pk)
+            shutil.copyfile(source, os.path.join(assets_dir, copies[name]))
+    return copies
+
+
+def _free_image_name(assets_dir, name, pk):
+    prefix = sha256(str(pk).encode('utf-8')).hexdigest()
+    stem, suffix = os.path.splitext(name)
+    candidate, number = f'{prefix}_{name}', 2
+    while os.path.exists(os.path.join(assets_dir, candidate)):
+        candidate, number = f'{prefix}_{stem}_{number}{suffix}', number + 1
+    return candidate
+
+
+def rewrite_image_references(root, copies):
+    """Point every asset reference under root at its copy, and blank a src whose file was not copied."""
+    for element in root.iter():
+        for key, value in element.attrib.items():
+            if not value.startswith(ASSET_REF_PREFIX):
+                continue
+            copy = copies.get(value[len(ASSET_REF_PREFIX) :])
+            if copy is not None:
+                element.set(key, ASSET_REF_PREFIX + copy)
+            elif key == 'src':
+                element.set(key, '')
