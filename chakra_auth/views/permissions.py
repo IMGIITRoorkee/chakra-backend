@@ -125,9 +125,10 @@ class UserPermissionsViewset(viewsets.ViewSet):
                 obj = XMLPage.objects.get(pk=entity_pk)
             else:
                 obj = Folder.objects.get(pk=entity_pk)
-            maintainers = obj.maintainers
+            # A page is maintained through any role on it or above it; a folder role only by the same role.
+            maintainers = obj.maintainers if role == PAGE_MAINTAINER else obj.maintainers.filter(role=role)
             for chakra_user in chakra_users:
-                if chakra_user not in maintainers:
+                if not maintainers.filter(user=chakra_user).exists():
                     Permission.objects.get_or_create(user=chakra_user, content_type=ct, object_id=entity_pk, role=role)
 
         return Response({'msg': 'Permissions created successfully'}, status=status.HTTP_201_CREATED)

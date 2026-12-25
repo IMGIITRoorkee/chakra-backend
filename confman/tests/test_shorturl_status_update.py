@@ -69,7 +69,7 @@ class ShorturlStatusOnUpdateTests(TestCase):
 
     def test_user_without_rights_on_the_page_leaves_the_row_unchanged(self, *_mocks):
         self.login()
-        self.assertNotEqual(self.patch('cse-head').status_code, 200)
+        self.assertEqual(self.patch('cse-head').status_code, 403)
         self.assert_row('cse-hod', APPROVED_STATUS)
 
     def test_request_without_login_leaves_the_row_unchanged(self, *_mocks):
