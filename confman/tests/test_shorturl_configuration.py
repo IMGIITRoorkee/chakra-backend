@@ -1,12 +1,11 @@
 import os
-import shutil
-import tempfile
 from unittest import mock
 
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.base import ContentFile
-from django.test import TestCase, override_settings
+from django.test import TestCase
 
+from chakra_backend.testing import TemporaryRootMixin
 from confman.constants import APPROVED_STATUS, FACULTY_SHORT_URL
 from confman.models import Shorturl, Subdomain
 from confman.signals.short_url import create_shorturl_configuration
@@ -34,17 +33,12 @@ ACCEPTED_VALUES = (
 )
 
 
-class ShorturlConfigurationTests(TestCase):
+class ShorturlConfigurationTests(TemporaryRootMixin, TestCase):
     def setUp(self):
-        root = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        override = override_settings(PERSONAL_ROOT=root)
-        override.enable()
-        self.addCleanup(override.disable)
-        patcher = mock.patch('confman.signals.short_url.SHORT_URL_DIR', root)
+        super().setUp()
+        patcher = mock.patch('confman.signals.short_url.SHORT_URL_DIR', self.personal_root)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.root = root
         delay = mock.patch.object(create_shorturl_configuration, 'delay')
         delay.start()
         self.addCleanup(delay.stop)
@@ -85,7 +79,7 @@ class ShorturlConfigurationTests(TestCase):
 
     def test_unpublished_page_is_skipped(self):
         create_shorturl_configuration()
-        with open(os.path.join(self.root, 'dept.conf')) as f:
+        with open(os.path.join(self.personal_root, 'dept.conf')) as f:
             configuration = f.read()
         self.assertIn('dept-published', configuration)
         self.assertNotIn('dept-unpublished', configuration)
@@ -98,7 +92,7 @@ class ShorturlConfigurationTests(TestCase):
     def read_configuration(self):
         with self.assertLogs('confman.signals.short_url', level='WARNING'):
             create_shorturl_configuration()
-        with open(os.path.join(self.root, 'dept.conf')) as f:
+        with open(os.path.join(self.personal_root, 'dept.conf')) as f:
             return f.read()
 
     def test_shorturl_outside_supported_format_is_skipped(self):
@@ -123,7 +117,7 @@ class ShorturlConfigurationTests(TestCase):
         other = self.add_page()
         File.objects.filter(pk=other.page.file.pk).update(file_name='two words.html')
         create_shorturl_configuration()
-        with open(os.path.join(self.root, 'dept.conf')) as f:
+        with open(os.path.join(self.personal_root, 'dept.conf')) as f:
             self.assertIn("two words.html'", f.read())
 
     def test_shorturl_in_supported_format_is_written(self):
@@ -132,5 +126,5 @@ class ShorturlConfigurationTests(TestCase):
             with self.subTest(value=value):
                 other.shorturl.update(shorturl=value)
                 create_shorturl_configuration()
-                with open(os.path.join(self.root, 'dept.conf')) as f:
+                with open(os.path.join(self.personal_root, 'dept.conf')) as f:
                     self.assertIn(f'location = "/{value}" {{', f.read())

@@ -1,9 +1,7 @@
 import os
-import shutil
 from hashlib import sha256
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.test import override_settings
@@ -12,6 +10,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import XMLPage
@@ -20,10 +19,11 @@ from generator.models import XMLPage
 LOCMEM = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
 
 
-class PreviewTestMixin:
+class PreviewTestMixin(TemporaryRootMixin):
     """Shared fixture. Not a TestCase, so these do not run twice."""
 
     def setUp(self):
+        super().setUp()
         cache.clear()
         self.user = ChakraUser.objects.create(username='editor', email='editor@iitr.ac.in')
         root = Folder.objects.create(folder_name='XML', parent=None)
@@ -33,7 +33,7 @@ class PreviewTestMixin:
         os.makedirs(self.assets, exist_ok=True)
 
         # Bound at import, so override_settings cannot reach it.
-        self.preview_dir = os.path.join(settings.PERSONAL_ROOT, 'preview')
+        self.preview_dir = os.path.join(self.personal_root, 'preview')
         os.makedirs(self.preview_dir, exist_ok=True)
         patcher = patch('generator.views.preview.PREVIEW_IMAGE_PATH', self.preview_dir)
         patcher.start()
@@ -44,10 +44,6 @@ class PreviewTestMixin:
 
     def tearDown(self):
         cache.clear()
-        if os.path.isdir(settings.PERSONAL_ROOT):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
 
     def make_page(self, filename):
         """create_file only writes the DB row, so the file is created here too."""

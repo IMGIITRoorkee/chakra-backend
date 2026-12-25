@@ -1,10 +1,8 @@
-import os
-import shutil
 from unittest.mock import patch
 
-from django.conf import settings
 from rest_framework.test import APITestCase
 
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import XMLPage
@@ -14,14 +12,10 @@ TOKEN = 'facapp-test-token'  # stands in for FACULTY_PROFILE_TOKEN
 PAGE_XML = '<Page><Head><Meta name="keywords" content="energy storage"/></Head><Body/></Page>'
 
 
-class FacultyLookupTestCase(APITestCase):
+class FacultyLookupTestCase(TemporaryRootMixin, APITestCase):
     def setUp(self):
+        super().setUp()
         self.centres = Folder.objects.create(folder_name='Centres', parent=Folder.objects.create(folder_name='XML'))
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                shutil.rmtree(os.path.join(settings.PERSONAL_ROOT, item), ignore_errors=True)
 
     def faculty_folder(self, dept):
         dept_folder = Folder.objects.create(folder_name=dept, parent=self.centres)

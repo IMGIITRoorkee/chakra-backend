@@ -1,14 +1,13 @@
 import os
-import shutil
 from unittest.mock import Mock, patch
 
 import requests
-from django.conf import settings
 from django.test import SimpleTestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.constants import CSV_FETCH_TIMEOUT_SECONDS
@@ -65,8 +64,9 @@ class ParseCsvTestCase(SimpleTestCase):
             parse_csv('https://example.com/table.csv')
 
 
-class SaveDraftWithUnreachableSheetTestCase(APITestCase):
+class SaveDraftWithUnreachableSheetTestCase(TemporaryRootMixin, APITestCase):
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create_user(username='testadmin', password='password', is_chakra_admin=True)
         self.folder = Folder.objects.create(folder_name='Alumni', parent=Folder.objects.create(folder_name='XML'))
         os.makedirs(self.folder.path, exist_ok=True)
@@ -74,13 +74,6 @@ class SaveDraftWithUnreachableSheetTestCase(APITestCase):
             title='Alumni', draft_file=create_file(parent_folder=self.folder, file_name='Alumni.xml.draft')
         )
         self.client.force_authenticate(user=self.user)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                item_path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(item_path):
-                    shutil.rmtree(item_path)
 
     @patch('generator.utils.parse_csv.requests.Session.get', side_effect=requests.Timeout())
     def test_save_returns_readable_error(self, get):

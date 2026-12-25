@@ -5,13 +5,13 @@ import socket
 import tempfile
 from unittest.mock import patch
 
-from django.conf import settings
 from django.test import SimpleTestCase
 from lxml import etree as ET
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.cron import notice_list_publish_cron
@@ -168,15 +168,14 @@ class RoundTripTests(XmlFilesMixin, SimpleTestCase):
         self.assertEqual(data['children'][1]['children'][0]['innerText'], '<p>a&nbsp;b &copy; &lt; 2026</p>')
 
 
-class StoredPageTests(APITestCase):
+class StoredPageTests(TemporaryRootMixin, APITestCase):
     """Callers that read a stored page file."""
 
     def setUp(self):
+        super().setUp()
         xml_root = Folder.objects.create(folder_name='XML', parent=None)
         Folder.objects.create(folder_name='HTML', parent=None)
         self.node = Folder.objects.create(folder_name='CSE', parent=xml_root)
-        for name in ('XML', 'HTML'):
-            self.addCleanup(shutil.rmtree, os.path.join(settings.PERSONAL_ROOT, name), ignore_errors=True)
 
     def stored_page(self, title, body):
         file = create_file(self.node, f'{title}.xml')

@@ -3,7 +3,6 @@ import shutil
 from hashlib import sha256
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.test import override_settings
@@ -11,6 +10,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import Page, XMLPage
@@ -29,16 +29,17 @@ def grant(target, role, model):
     return user
 
 
-class PageImagesTestMixin:
+class PageImagesTestMixin(TemporaryRootMixin):
     """A published page whose XML references an image saved under an older pk."""
 
     def setUp(self):
+        super().setUp()
         cache.clear()
         self.xml_folder = Folder.objects.create(folder_name='ECE', parent=Folder.objects.create(folder_name='XML'))
         self.html_folder = Folder.objects.create(folder_name='ECE', parent=Folder.objects.create(folder_name='HTML'))
         self.xml_assets = os.path.join(self.xml_folder.path, 'assets')
         self.html_assets = os.path.join(self.html_folder.path, 'assets')
-        self.preview_dir = os.path.join(settings.PERSONAL_ROOT, 'preview')
+        self.preview_dir = os.path.join(self.personal_root, 'preview')
         for path in (self.xml_assets, self.html_assets, self.preview_dir):
             os.makedirs(path, exist_ok=True)
 
@@ -56,10 +57,6 @@ class PageImagesTestMixin:
 
     def tearDown(self):
         cache.clear()
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
 
     @staticmethod
     def write(path, data):

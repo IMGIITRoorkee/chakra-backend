@@ -1,7 +1,5 @@
 import os
-import shutil
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from rest_framework import status
@@ -9,29 +7,23 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import Footer, Page, XMLPage
 from generator.utils.transpiler import get_html_folder_from_xml_folder
 
 
-class FooterModelTestCase(TestCase):
+class FooterModelTestCase(TemporaryRootMixin, TestCase):
     """Test cases for Footer model"""
 
     def setUp(self):
         """Set up test fixtures"""
+        super().setUp()
         # Create folder hierarchy: root -> department -> subdepartment
         self.root_folder = Folder.objects.create(folder_name='XML', parent=None)
         self.dept_folder = Folder.objects.create(folder_name='CSE', parent=self.root_folder)
         self.sub_folder = Folder.objects.create(folder_name='research', parent=self.dept_folder)
-
-    def tearDown(self):
-        """Clean up filesystem after tests"""
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                item_path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(item_path):
-                    shutil.rmtree(item_path)
 
     def test_footer_creation(self):
         """Test creating a footer config"""
@@ -80,22 +72,15 @@ class FooterModelTestCase(TestCase):
         self.assertIsNone(config)
 
 
-class FooterAPITestCase(APITestCase):
+class FooterAPITestCase(TemporaryRootMixin, APITestCase):
     """Test cases for Footer API endpoints"""
 
     def setUp(self):
         """Set up test fixtures"""
+        super().setUp()
         self.user = ChakraUser.objects.create_user(username='testadmin', password='password', is_staff=True)
         self.root_folder = Folder.objects.create(folder_name='XML', parent=None)
         self.dept_folder = Folder.objects.create(folder_name='CSE', parent=self.root_folder)
-
-    def tearDown(self):
-        """Clean up filesystem after tests"""
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                item_path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(item_path):
-                    shutil.rmtree(item_path)
 
     def test_list_footers_unauthenticated(self):
         """Test that unauthenticated users cannot list footers"""
@@ -126,20 +111,14 @@ class FooterAPITestCase(APITestCase):
         self.assertEqual(response.data['contact_phone'], '+91-1332-285311')
 
 
-class GetHtmlFolderFromXmlFolderTestCase(TestCase):
+class GetHtmlFolderFromXmlFolderTestCase(TemporaryRootMixin, TestCase):
     """Test cases for get_html_folder_from_xml_folder auto-creation"""
 
     def setUp(self):
+        super().setUp()
         self.xml_root = Folder.objects.create(folder_name='XML', parent=None)
         self.html_root = Folder.objects.create(folder_name='HTML', parent=None)
         self.xml_dept = Folder.objects.create(folder_name='Departments', parent=self.xml_root)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                item_path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(item_path):
-                    shutil.rmtree(item_path)
 
     def test_returns_existing_html_folder(self):
         """When the HTML folder already exists, return it directly"""
@@ -175,7 +154,7 @@ class GetHtmlFolderFromXmlFolderTestCase(TestCase):
         self.assertEqual(Folder.objects.filter(parent=self.html_root, folder_name='Departments').count(), 1)
 
 
-class DeleteXMLPageTestCase(APITestCase):
+class DeleteXMLPageTestCase(TemporaryRootMixin, APITestCase):
     """
     Deleting the html file cascades to Page, but XMLPage.page is SET_NULL, so the XMLPage row
     survives its Page. Left behind it has no files at all, and every maintainer permission on it
@@ -184,6 +163,7 @@ class DeleteXMLPageTestCase(APITestCase):
 
     def setUp(self):
         """Set up a published page with a maintainer, plus the asset dirs destroy() walks"""
+        super().setUp()
         self.user = ChakraUser.objects.create_user(username='testadmin', password='password', is_chakra_admin=True)
         self.xml_folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='XML'))
         self.html_folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='HTML'))
@@ -191,14 +171,6 @@ class DeleteXMLPageTestCase(APITestCase):
             os.makedirs(os.path.join(folder.path, 'assets'), exist_ok=True)
         self.ct = ContentType.objects.get_for_model(XMLPage)
         self.client.force_authenticate(user=self.user)
-
-    def tearDown(self):
-        """Clean up filesystem after tests"""
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                item_path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(item_path):
-                    shutil.rmtree(item_path)
 
     def create_page(self, published):
         xml_page = XMLPage.objects.create(

@@ -1,10 +1,8 @@
 import io
 import os
-import shutil
 from hashlib import sha256
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase
@@ -14,6 +12,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import XMLPage
@@ -85,20 +84,17 @@ class StoredImageNameTests(SimpleTestCase):
             self.assertIsNone(stored_image_name('a.png', fmt))
 
 
-class ToWebpTests(SimpleTestCase):
+class ToWebpTests(TemporaryRootMixin, SimpleTestCase):
     def test_returns_decodable_webp(self):
         out = to_webp(io.BytesIO(make_image()))
         self.assertIsNotNone(out)
         self.assertEqual(decode(out).format, 'WEBP')
 
     def test_accepts_a_filesystem_path(self):
-        path = os.path.join(settings.PERSONAL_ROOT, 'from_path.png')
+        path = os.path.join(self.personal_root, 'from_path.png')
         with open(path, 'wb') as handle:
             handle.write(make_image())
-        try:
-            self.assertEqual(decode(to_webp(path)).format, 'WEBP')
-        finally:
-            os.remove(path)
+        self.assertEqual(decode(to_webp(path)).format, 'WEBP')
 
     def test_reads_from_a_non_zero_stream_position(self):
         stream = io.BytesIO(make_image())
@@ -181,10 +177,11 @@ class ToWebpTests(SimpleTestCase):
             to_webp(io.BytesIO(b'this is not an image'))
 
 
-class ImageUploadTests(APITestCase):
+class ImageUploadTests(TemporaryRootMixin, APITestCase):
     """The POST path in generator.views.image.ImageView."""
 
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create(username='editor', email='editor@iitr.ac.in')
         self.root = Folder.objects.create(folder_name='XML', parent=None)
         self.node = Folder.objects.create(folder_name='CSE', parent=self.root)
@@ -201,13 +198,6 @@ class ImageUploadTests(APITestCase):
             role=PAGE_MAINTAINER,
         )
         self.client.force_authenticate(user=self.user)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def upload(self, name, payload, content_type='image/png'):
         return self.client.post(
@@ -294,10 +284,11 @@ class ImageUploadTests(APITestCase):
         self.assertEqual(os.listdir(self.assets), [])
 
 
-class ImageListTests(APITestCase):
+class ImageListTests(TemporaryRootMixin, APITestCase):
     """The GET path in generator.views.image.ImageView."""
 
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create(username='editor', email='editor@iitr.ac.in')
         xml_root = Folder.objects.create(folder_name='XML', parent=None)
         Folder.objects.create(folder_name='HTML', parent=None)
@@ -318,13 +309,6 @@ class ImageListTests(APITestCase):
             role=PAGE_MAINTAINER,
         )
         self.client.force_authenticate(user=self.user)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def add(self, name, prefix=None):
         with open(os.path.join(self.assets, f'{prefix or self.prefix}_{name}'), 'wb') as handle:
