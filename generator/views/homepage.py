@@ -167,11 +167,15 @@ class HomePageView(APIView):
             }
             cnt = 0
             val = []
-            while folder.parent.parent is not None:
+            # Stops at the folder directly under the top-level one, or at the top-level folder itself.
+            while folder.parent is not None and folder.parent.parent is not None:
                 val.append(folder.folder_name)
                 folder = folder.parent
                 cnt += 1
             sp_name = folder.folder_name
+            if sp_name not in resp_dict:
+                # A page directly in a top-level folder belongs to no section.
+                continue
             user_special_nodes.add(sp_name)
             if len(val) == 0:
                 resp_dict[sp_name]['special_leaf_nodes'].append(file_dict)

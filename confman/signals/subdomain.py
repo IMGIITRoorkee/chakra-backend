@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import re
@@ -82,6 +83,10 @@ def delete_configuration_util(instance, is_prev=False):
         os.remove(sdconf)
 
 
+class ConfigNotWritten(Exception):
+    """An approved subdomain has no config file, because one could not be made for it."""
+
+
 def create_subdomain_configuration(sender, instance, created, **kwargs):
     if instance.approval_status != APPROVED_STATUS or instance.folder.parent is None:
         return
@@ -94,29 +99,16 @@ def create_subdomain_configuration(sender, instance, created, **kwargs):
     sdconf = config_path(sddir, shortname)
     if not sdconf:
         return
-    if prev_shortname:
-        if not is_josh(folder):
-            src = config_path(SHORT_URL_DIR, prev_shortname)
-            dest = config_path(SHORT_URL_DIR, shortname)
-            if src and dest and os.path.exists(src):
-                shutil.copy(src, dest)
-        delete_configuration_util(instance, is_prev=True)
 
-    if not os.path.exists(sddir):
-        try:
-            os.makedirs(sddir)
-        except OSError:
-            logger.exception('Unable to create subdomain config directory: %s', sddir)
-            return
     configuration = ''
     domain_template = SUBDOMAIN_TEMPLATE if not is_josh(folder) else JOSH_SUBDOMAIN_TEMPLATE
     # Generate configuration
     try:
         with open(domain_template, 'r') as template_handle:
             template = template_handle.read()
-    except OSError:
+    except OSError as e:
         logger.exception('Unable to read subdomain template: %s', domain_template)
-        return
+        raise ConfigNotWritten(f'The subdomain template {domain_template} could not be read.') from e
     t = Template(template=template)
 
     path = folder.relative_path
@@ -141,11 +133,27 @@ def create_subdomain_configuration(sender, instance, created, **kwargs):
         certificate_chain=CERTIFICATE_CHAIN,
         home_page=homepage,
     )
+    # Written beside the real file and swapped in, so a failure leaves the working config as it was.
+    temporary = f'{sdconf}.tmp'
     try:
-        with open(sdconf, 'w') as file_handle:
+        os.makedirs(sddir, exist_ok=True)
+        with open(temporary, 'w') as file_handle:
             file_handle.write(configuration)
-    except OSError:
+        os.replace(temporary, sdconf)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            os.remove(temporary)
         logger.exception('Unable to write subdomain config: %s', sdconf)
+        raise ConfigNotWritten(f'The subdomain config {sdconf} could not be written.') from e
+
+    # The config under the old name goes only now that the new one is in place.
+    if prev_shortname and prev_shortname != shortname:
+        if not is_josh(folder):
+            src = config_path(SHORT_URL_DIR, prev_shortname)
+            dest = config_path(SHORT_URL_DIR, shortname)
+            if src and dest and os.path.exists(src):
+                shutil.copy(src, dest)
+        delete_configuration_util(instance, is_prev=True)
 
 
 def delete_subdomain_configuration(sender, instance, **kwargs):

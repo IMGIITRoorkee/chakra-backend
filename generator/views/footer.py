@@ -1,16 +1,13 @@
-from django.contrib.contenttypes.models import ContentType
-from django.db.models import Q
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from chakra_auth.constants import NODE_MAINTAINER
-from chakra_auth.models import Permission
 from filemanager.models import Folder
 from generator.constants import DEFAULT_FOOTER_RESPONSE
 from generator.models import Footer
 from generator.permissions import FooterPermission
+from generator.permissions.footer import footers_maintained_by
 from generator.serializers.footer import (
     FooterListSerializer,
     FooterSerializer,
@@ -38,15 +35,11 @@ class FooterViewSet(ModelViewSet):
         List API to return the List of Footer configs accessible to the User.
         """
         user = request.user
-        ct_folder = ContentType.objects.get(model='folder')
 
         if user.is_chakra_admin:
             footers = Footer.objects.all()
         else:
-            folder_permissions = Permission.objects.filter(
-                Q(user=user) & Q(content_type=ct_folder) & Q(role=NODE_MAINTAINER)
-            )
-            footers = Footer.objects.filter(folder__id__in=folder_permissions.values_list('object_id', flat=True))
+            footers = footers_maintained_by(user)
 
         return Response(FooterListSerializer(footers, many=True).data, status=status.HTTP_200_OK)
 
@@ -93,9 +86,9 @@ class FooterViewSet(ModelViewSet):
 
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-    def update(self, request, pk=None):
+    def update(self, request, pk=None, **kwargs):
         """
-        Update an existing footer config.
+        Update an existing footer config. PATCH arrives here too, with partial=True in kwargs.
         """
         try:
             footer = Footer.objects.get(id=pk)
@@ -103,6 +96,9 @@ class FooterViewSet(ModelViewSet):
             return Response({'error': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
         self.check_object_permissions(request, footer)
+
+        if 'folder' in request.data and str(request.data['folder']) != str(footer.folder_id):
+            return Response({'error': 'A footer cannot be moved to another folder'}, status=status.HTTP_400_BAD_REQUEST)
 
         serializer = FooterSerializer(footer, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
