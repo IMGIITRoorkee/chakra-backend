@@ -1,13 +1,12 @@
 import os
-import shutil
 from unittest.mock import patch
 
-from django.conf import settings
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import Menu, XMLPage
@@ -20,8 +19,9 @@ PAGE_XML = (
 )
 
 
-class SearchTestMixin:
+class SearchTestMixin(TemporaryRootMixin):
     def setUp(self):
+        super().setUp()
         search._client.cache_clear()
         self.xml_folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='XML'))
         Folder.objects.create(folder_name='HTML')
@@ -29,11 +29,6 @@ class SearchTestMixin:
 
     def tearDown(self):
         search._client.cache_clear()
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def make_page(self, published):
         name = 'about.xml' if published else 'about.xml.draft'

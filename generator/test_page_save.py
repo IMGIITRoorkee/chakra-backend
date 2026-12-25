@@ -1,14 +1,13 @@
 import os
-import shutil
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import File, Folder
 from filemanager.utils.file import create_file
 from generator.models import XMLPage
@@ -23,10 +22,11 @@ class ValidateLinkTests(APITestCase):
         self.assertEqual(validate_link(''), '')
 
 
-class PageSaveTests(APITestCase):
+class PageSaveTests(TemporaryRootMixin, APITestCase):
     """Saving a page must not leave a draft row behind when the XML cannot be written."""
 
     def setUp(self):
+        super().setUp()
         self.folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='XML'))
         os.makedirs(self.folder.path, exist_ok=True)
         published = create_file(parent_folder=self.folder, file_name='index.xml')
@@ -42,10 +42,6 @@ class PageSaveTests(APITestCase):
             object_id=self.folder.pk,
         )
         self.client.force_authenticate(user=user)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            shutil.rmtree(self.folder.parent.path, ignore_errors=True)
 
     def save(self, page_data):
         return self.client.put(f'/generator/xml_pages/{self.page.pk}/', {'page_data': page_data}, format='json')
