@@ -554,29 +554,32 @@ class XMLPageViewset(
                 if data == 'PENDING':
                     return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
 
-            if xml_page_hindi_obj is None:
-                xml_page_hindi_obj = XMLPage.objects.create(title=f'{xmlpage.title}')
-            elif str(request.data.get('force_overwrite')).lower() != 'true':
+            if xml_page_hindi_obj and str(request.data.get('force_overwrite')).lower() != 'true':
                 return Response({'msg': HINDI_VERSION_EXISTS}, status=status.HTTP_409_CONFLICT)
 
-            if not xml_page_hindi_obj.draft_file:
-                draft_file = create_file(parent_folder=hindi_folder, file_name=draft_name, override=False)
-                xml_page_hindi_obj.draft_file = draft_file
-                xml_page_hindi_obj.save()
-                xml_node = xmlpage.get_folder.path
-                xml_node_images = os.path.join(xml_node, 'assets')
-                xml_hindi_node_images = os.path.join(hindi_folder.path, 'assets')
-                if not os.path.isdir(xml_hindi_node_images):
-                    os.makedirs(xml_hindi_node_images)
+            # If the task can't be queued, the empty draft goes too, or the retry would ask to overwrite it.
+            with transaction.atomic():
+                if xml_page_hindi_obj is None:
+                    xml_page_hindi_obj = XMLPage.objects.create(title=f'{xmlpage.title}')
 
-                xml_path = (xmlpage.draft_file or xmlpage.file).path
-                for image in page_images(xml_path, xml_node_images, xmlpage.pk):
-                    source = os.path.join(xml_node_images, image)
-                    destination = os.path.join(xml_hindi_node_images, image)
-                    if os.path.isfile(source):
-                        shutil.copyfile(source, destination)
+                if not xml_page_hindi_obj.draft_file:
+                    draft_file = create_file(parent_folder=hindi_folder, file_name=draft_name, override=False)
+                    xml_page_hindi_obj.draft_file = draft_file
+                    xml_page_hindi_obj.save()
+                    xml_node = xmlpage.get_folder.path
+                    xml_node_images = os.path.join(xml_node, 'assets')
+                    xml_hindi_node_images = os.path.join(hindi_folder.path, 'assets')
+                    if not os.path.isdir(xml_hindi_node_images):
+                        os.makedirs(xml_hindi_node_images)
 
-            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
+                    xml_path = (xmlpage.draft_file or xmlpage.file).path
+                    for image in page_images(xml_path, xml_node_images, xmlpage.pk):
+                        source = os.path.join(xml_node_images, image)
+                        destination = os.path.join(xml_hindi_node_images, image)
+                        if os.path.isfile(source):
+                            shutil.copyfile(source, destination)
+
+                task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
             cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)
 
         except Exception as e:

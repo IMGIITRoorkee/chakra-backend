@@ -6,7 +6,8 @@
 2. It looks in the matching folder of the `Hindi` tree for a page with the same file name. The title doesn't matter, since renaming a page changes its title and not its file name.
 3. If there is one, published or only a draft, it answers `409` and changes nothing.
 4. Otherwise it creates the Hindi page's draft, and a Celery task (`write_xml_hindi`) translates the English draft, or the published page if there is no draft, into it.
-5. The Hindi page goes live when someone publishes it, like any other page.
+5. If the task can't be queued, it answers `400` and no empty Hindi page or draft is left behind, so trying again starts fresh.
+6. The Hindi page goes live when someone publishes it, like any other page.
 
 ## Converting again
 
@@ -23,3 +24,4 @@ The published Hindi page stays as it is until the new draft is published.
 | `200` with `msg` | The conversion has started |
 | `200` with `error` | A conversion of this page is already running |
 | `409` with `msg` | A Hindi version exists, and `force_overwrite` wasn't sent |
+| `400` with `msg` | The English page couldn't be read, or the conversion couldn't be started |
