@@ -1,3 +1,4 @@
+import csv
 import io
 import ipaddress
 import logging
@@ -5,7 +6,6 @@ import re
 import socket
 from urllib.parse import parse_qs, urljoin, urlparse
 
-import pandas
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
@@ -180,14 +180,22 @@ def decode_csv(content: bytes) -> str:
         return content.decode('ISO-8859-1')
 
 
+def read_rows(text):
+    """Every row of the sheet, each cell the text that was typed. Blank lines are skipped."""
+    try:
+        # newline='' keeps a line break typed inside a cell.
+        rows = [row for row in csv.reader(io.StringIO(text, newline='')) if row]
+    except csv.Error as e:
+        raise ValueError(f"Couldn't read the Google Sheet for a table: {e}.") from e
+    if not rows:
+        raise ValueError('The Google Sheet for a table is empty.')
+    width = max(len(row) for row in rows)
+    return [row + [''] * (width - len(row)) for row in rows]
+
+
 def parse_csv(url):
-    # Empty cells are read as missing values and written as empty text.
-    s = fetch_csv(url)
-    df = pandas.read_csv(io.StringIO(decode_csv(s)))
-    df = df.convert_dtypes()
-    df = df.astype(str)
-    df = df.replace('<NA>', '')
-    columns = df.columns
+    # Cells are never read as numbers or dates: pandas wrote 007 as 7 and NA as nothing.
+    header, *rows = read_rows(decode_csv(fetch_csv(url)))
     table_json = dict()
     table_json['label'] = 'Table'
     table_json['src'] = url
@@ -198,19 +206,16 @@ def parse_csv(url):
     table_column_json['label'] = 'TableRow'
     table_column_json['children'] = []
 
-    for column in columns:
-        table_column_json['children'].append(
-            {'label': 'TableHeadCell', 'innerText': str(column) if 'unnamed' not in str(column).lower() else ''}
-        )
+    for column in header:
+        table_column_json['children'].append({'label': 'TableHeadCell', 'innerText': column})
     table_json['children'].append(table_column_json)
 
-    for _, row in df.iterrows():
+    for row in rows:
         table_row_json = dict()
         table_row_json['label'] = 'TableRow'
         table_row_json['children'] = []
 
-        for column in columns:
-            text = str(row[column] * 1)
+        for text in row:
             addtional_fields = markdown_url(text)
             table_row_json['children'].append({'label': 'TableValueCell', **addtional_fields})
 
