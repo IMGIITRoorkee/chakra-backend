@@ -11,11 +11,11 @@ logger = logging.getLogger(__name__)
 FACULTY_PROFILE_TEMPLATE_ID = 7
 
 
-def _find_components(node, label):
+def find_components(node, label):
     found = [node] if node.get('label') == label else []
     for child in node.get('children') or []:
         if isinstance(child, dict):
-            found += _find_components(child, label)
+            found += find_components(child, label)
     return found
 
 
@@ -40,7 +40,7 @@ def get_faculty_profile_sections(xml_page: XMLPage):
         )
         sections = []
 
-    profiles = [found for section in sections for found in _find_components(section, 'FacultyProfile')]
+    profiles = [found for section in sections for found in find_components(section, 'FacultyProfile')]
     if not profiles:
         profiles = [{'label': 'FacultyProfile', 'employee_id': ''}]
         sections.extend(profiles)
