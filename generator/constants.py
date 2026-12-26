@@ -29,3 +29,7 @@ DEFAULT_FOOTER_RESPONSE = {
     **DEFAULT_FOOTER_CONFIG,
     'is_custom': False,
 }
+
+# Page history: versions kept per page, and how close together a user's saves count as one run.
+MAX_PAGE_VERSIONS = 50
+QUICK_SAVES_MINUTES = 5

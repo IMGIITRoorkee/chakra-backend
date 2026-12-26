@@ -9,7 +9,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 
-from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
+from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER, PUBLISHED
 from chakra_auth.models import Permission
 from chakra_backend.settings import IITR_BASE_WEBSITE, PERSONAL_ROOT
 from confman.models import Shorturl
@@ -134,10 +134,13 @@ class XMLPage(models.Model):
         if self.file is None and self.draft_file is None:
             raise ValidationError('Both file and draft_file cannot be None!')
 
-    def publish(self, republish=True):
+    def publish(self, republish=True, user=None):
         """
         Method to publish an XML Page
         """
+
+        # generator.utils.page_history imports this module, so it is resolved at call time.
+        from generator.utils.page_history import keep_current, record_version
 
         try:
             if republish is True:
@@ -151,6 +154,7 @@ class XMLPage(models.Model):
 
                 if self.file is not None:
                     xml_file = self.file
+                    keep_current(self, xml_file, PUBLISHED)
                     shutil.copy(self.draft_file.path, self.file.path)
                 else:
                     xml_file = create_file(
@@ -180,6 +184,7 @@ class XMLPage(models.Model):
 
         if republish is False:
             self.file = xml_file
+            record_version(self, xml_file, PUBLISHED, user)
             if self.draft_file:
                 self.draft_file.delete()
             self.draft_file = None

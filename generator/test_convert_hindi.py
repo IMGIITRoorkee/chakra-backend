@@ -131,6 +131,15 @@ class ConvertHindiOverwriteTests(APITestCase):
                 self.assertEqual(self.queue.call_args.args[1:], (hindi.draft_file.path, str(self.page.pk)))
         self.assertEqual(XMLPage.objects.count(), 2)
 
+    def test_the_draft_a_conversion_replaces_stays_in_the_history(self):
+        hindi = XMLPage.objects.create(
+            title='Home', draft_file=self.write(self.hindi_folder, 'Home.xml.draft', EDITED_HINDI)
+        )
+
+        self.convert({'force_overwrite': True}, format='json')
+
+        self.assertEqual(bytes(hindi.versions.get().content).decode(), EDITED_HINDI)
+
     def test_confirmed_conversion_of_a_published_page_writes_a_draft(self):
         hindi = XMLPage.objects.create(title='Home', file=self.write(self.hindi_folder, 'Home.xml', EDITED_HINDI))
 

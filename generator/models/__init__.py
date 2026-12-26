@@ -3,4 +3,5 @@ from generator.models.footer import Footer
 from generator.models.header import Header
 from generator.models.menu import Menu
 from generator.models.page import Page, XMLPage
+from generator.models.page_version import PageVersion
 from generator.models.template import Template

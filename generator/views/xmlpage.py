@@ -1,3 +1,4 @@
+import io
 import os
 import shutil
 from functools import partial
@@ -12,6 +13,7 @@ from lxml import etree as ET
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -30,16 +32,18 @@ from filemanager.utils.folder import get_folder_from_path
 from generator.constants import CACHE_HINDI_CONVERSION_TIMEOUT
 from generator.models import (
     EditLog,
+    PageVersion,
     XMLPage,
 )
 from generator.permissions.page import IsNodeMaintainer, IsNodeOrPageMaintainer, XMLPagePermission
 from generator.permissions.publish import FacultyProfilePermission
-from generator.serializers import EditLogSerializer
+from generator.serializers import EditLogSerializer, PageVersionSerializer
 from generator.serializers.xmlpage import XMLPageSerializer
 from generator.tasks import unindex_page, write_xml_hindi
 from generator.utils.get_faculty_details import get_faculty_details
 from generator.utils.head_component import get_head_component
 from generator.utils.images import copy_page_images, page_images, rewrite_image_references
+from generator.utils.page_history import keep_current, record_version
 from generator.utils.parse_xml import json_from_file, parse_xml_file
 from generator.utils.write_meta import get_breadcrumb_children, get_new_json
 from generator.utils.write_xml import json_to_xml, write_xml
@@ -62,6 +66,10 @@ def title_used_in_folder(title, folder_pk, except_pk=None):
         .exclude(pk=except_pk)
         .exists()
     )
+
+
+class PageVersionPagination(PageNumberPagination):
+    page_size = 20
 
 
 class XMLPageViewset(
@@ -180,6 +188,7 @@ class XMLPageViewset(
                 Permission.objects.bulk_create(permission_objs)
                 json_result = get_new_json(description=description, xml_page=xml_page_obj, template_id=template_id)
                 write_xml(json_result, xml_page_obj.draft_file.path)
+                record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user)
 
         except Exception as e:
             return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
@@ -187,6 +196,19 @@ class XMLPageViewset(
         serializer = XMLPageSerializer(xml_page_obj, many=False, context={'request': request})
 
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def _draft_to_write(self, xml_page_obj):
+        """Gives the page a draft if it has none. A draft it has is kept in the history first."""
+        if xml_page_obj.draft_file:
+            keep_current(xml_page_obj, xml_page_obj.draft_file)
+            return
+        draft_file_name = f'{xml_page_obj.title}.xml.draft'
+        if xml_page_obj.file:
+            draft_file_name = f'{xml_page_obj.file.file_name}.draft'
+        xml_page_obj.draft_file = create_file(
+            parent_folder=xml_page_obj.get_folder, file_name=draft_file_name, override=False
+        )
+        xml_page_obj.save()
 
     def update(self, request, pk):
         """
@@ -214,16 +236,9 @@ class XMLPageViewset(
 
         try:
             with transaction.atomic():
-                if not xml_page_obj.draft_file:
-                    draft_file_name = f'{xml_page_obj.title}.xml.draft'
-                    if xml_page_obj.file:
-                        draft_file_name = f'{xml_page_obj.file.file_name}.draft'
-                    draft_file = create_file(
-                        parent_folder=xml_page_obj.get_folder, file_name=draft_file_name, override=False
-                    )
-                    xml_page_obj.draft_file = draft_file
-                    xml_page_obj.save()
+                self._draft_to_write(xml_page_obj)
                 write_xml(page_data, xml_page_obj.draft_file.path)
+                record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user)
         except Exception as e:
             return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -424,12 +439,69 @@ class XMLPageViewset(
         if xmlpage.draft_file is None:
             return Response({'msg': 'Page is already at latest published version'}, status=status.HTTP_400_BAD_REQUEST)
         try:
+            keep_current(xmlpage, xmlpage.draft_file)
             xmlpage.draft_file.delete()
             xmlpage.draft_file = None
         except:
             return Response({'msg': 'Page restoring failed'})
 
         return Response({'msg': 'Page restored to previous published version'}, status=status.HTTP_200_OK)
+
+    @action(methods=['get'], detail=True, url_path='versions', permission_classes=[IsNodeOrPageMaintainer])
+    def versions(self, request, pk):
+        """The page's versions, newest first, a page at a time."""
+        xmlpage = self._get_page(pk)
+        self.check_object_permissions(request, xmlpage)
+
+        paginator = PageVersionPagination()
+        versions = paginator.paginate_queryset(xmlpage.versions.defer('content').select_related('user'), request)
+        return paginator.get_paginated_response(PageVersionSerializer(versions, many=True).data)
+
+    @action(
+        methods=['get'],
+        detail=True,
+        url_path=r'versions/(?P<version_pk>\d+)',
+        permission_classes=[IsNodeOrPageMaintainer],
+    )
+    def version(self, request, pk, version_pk):
+        """The JSON for one version, as `retrieve` gives it for the page."""
+        version = self._get_version(request, pk, version_pk)
+
+        json_data, id = json_from_file(io.BytesIO(version.content))
+        return Response(
+            data={'json': json_data, 'body_id': json_data['children'][1]['id'], 'max_id': id}, status=status.HTTP_200_OK
+        )
+
+    @action(
+        methods=['post'],
+        detail=True,
+        url_path=r'versions/(?P<version_pk>\d+)/restore',
+        permission_classes=[IsNodeOrPageMaintainer],
+    )
+    def restore_version(self, request, pk, version_pk):
+        """Puts a version in the page's draft. The published page stays as it is until the draft is published."""
+        version = self._get_version(request, pk, version_pk)
+        xmlpage = version.page
+
+        with transaction.atomic():
+            self._draft_to_write(xmlpage)
+            with open(xmlpage.draft_file.path, 'wb') as draft:
+                draft.write(version.content)
+            record_version(xmlpage, xmlpage.draft_file, MODIFIED, request.user, separate=True)
+            EditLog.objects.create(user=request.user, page=xmlpage, action=MODIFIED)
+
+        json_data, id = json_from_file(xmlpage.draft_file.path)
+        return Response(
+            data={'json': json_data, 'body_id': json_data['children'][1]['id'], 'max_id': id}, status=status.HTTP_200_OK
+        )
+
+    def _get_version(self, request, pk, version_pk):
+        xmlpage = self._get_page(pk)
+        self.check_object_permissions(request, xmlpage)
+        try:
+            return xmlpage.versions.get(pk=version_pk)
+        except PageVersion.DoesNotExist:
+            raise NotFound({'msg': 'This page has no such version'}) from None
 
     @action(methods=['put'], detail=True, name='update_head')
     def update_head(self, request, pk):
@@ -486,14 +558,9 @@ class XMLPageViewset(
 
         ET.indent(tree, space='    ')
         with transaction.atomic():
-            if not xml_page_obj.draft_file:
-                xml_page_obj.draft_file = create_file(
-                    parent_folder=xml_page_obj.get_folder,
-                    file_name=f'{xml_page_obj.file.file_name}.draft',
-                    override=False,
-                )
-                xml_page_obj.save()
+            self._draft_to_write(xml_page_obj)
             tree.write(xml_page_obj.draft_file.path)
+            record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user)
         EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
         json_file, id = json_from_file(xml_page_obj.draft_file.path)
         return Response(data={'json': json_file, 'body_id': json_file['children'][1]['id']}, status=status.HTTP_200_OK)
@@ -559,7 +626,9 @@ class XMLPageViewset(
             elif str(request.data.get('force_overwrite')).lower() != 'true':
                 return Response({'msg': HINDI_VERSION_EXISTS}, status=status.HTTP_409_CONFLICT)
 
-            if not xml_page_hindi_obj.draft_file:
+            if xml_page_hindi_obj.draft_file:
+                keep_current(xml_page_hindi_obj, xml_page_hindi_obj.draft_file)
+            else:
                 draft_file = create_file(parent_folder=hindi_folder, file_name=draft_name, override=False)
                 xml_page_hindi_obj.draft_file = draft_file
                 xml_page_hindi_obj.save()
@@ -631,7 +700,9 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
                         if attr == 'name' and value == 'keywords':
                             meta.set('content', keys)
             try:
-                if not fac_prof_xml.draft_file:
+                if fac_prof_xml.draft_file:
+                    keep_current(fac_prof_xml, fac_prof_xml.draft_file)
+                else:
                     draft_file = create_file(
                         parent_folder=fac_prof_xml.get_folder,
                         file_name=f'{fac_prof_xml.file.file_name}.draft',
@@ -641,6 +712,7 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
                     fac_prof_xml.save()
 
                 tree.write(fac_prof_xml.draft_file.path)
+                record_version(fac_prof_xml, fac_prof_xml.draft_file, MODIFIED)
                 data = {}
                 data['keyword'] = keys
                 data['id'] = 1
