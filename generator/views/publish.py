@@ -50,7 +50,7 @@ class PublishPageView(APIView):
 
         self.check_object_permissions(request, xml_page_obj)
 
-        published, message = xml_page_obj.publish(republish=False)
+        published, message = xml_page_obj.publish(republish=False, user=request.user)
 
         if (published, message) == (False, "Draft doesn't exist"):
             published, message = xml_page_obj.publish()
