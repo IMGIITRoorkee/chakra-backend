@@ -156,3 +156,44 @@ class ConvertHindiOverwriteTests(APITestCase):
 
         self.assertEqual(self.state(), before)
         self.queue.assert_not_called()
+
+    def test_a_first_conversion_that_cannot_be_queued_leaves_no_hindi_page(self):
+        before = self.state()
+        self.queue.side_effect = ConnectionError('broker is down')
+
+        response = self.convert()
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.state(), before)
+        self.assertIsNone(cache.get(str(self.page.pk)))
+
+        self.queue.side_effect = None
+        self.assertEqual(self.convert().status_code, status.HTTP_200_OK)
+        hindi = XMLPage.objects.exclude(pk=self.page.pk).get()
+        self.assertEqual(self.queue.call_args.args[1:], (hindi.draft_file.path, str(self.page.pk)))
+
+    def test_a_published_hindi_page_gets_no_draft_when_the_conversion_cannot_be_queued(self):
+        hindi = XMLPage.objects.create(title='Home', file=self.write(self.hindi_folder, 'Home.xml', EDITED_HINDI))
+        before = self.state()
+        self.queue.side_effect = ConnectionError('broker is down')
+
+        response = self.convert({'force_overwrite': True}, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.state(), before)
+        hindi.refresh_from_db()
+        self.assertIsNone(hindi.draft_file)
+
+    def test_an_existing_draft_is_kept_when_the_conversion_cannot_be_queued(self):
+        hindi = XMLPage.objects.create(
+            title='Home', draft_file=self.write(self.hindi_folder, 'Home.xml.draft', EDITED_HINDI)
+        )
+        before = self.state()
+        self.queue.side_effect = ConnectionError('broker is down')
+
+        self.assertEqual(
+            self.convert({'force_overwrite': True}, format='json').status_code, status.HTTP_400_BAD_REQUEST
+        )
+
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.read(hindi.draft_file), EDITED_HINDI)
