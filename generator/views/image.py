@@ -1,14 +1,16 @@
 import os
-from hashlib import sha256
 
+from django.core.files.base import ContentFile
+from django.db import transaction
 from PIL import Image
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from generator.models import XMLPage
+from generator.models import Asset, XMLPage
 from generator.permissions.page import IsNodeOrPageMaintainer
-from generator.utils.images import is_convertible, page_images, stored_image_name, to_webp
+from generator.utils.images import is_convertible, stored_image_name, to_webp
+from generator.utils.page_assets import image_in_use
 
 
 class ImageView(APIView):
@@ -35,21 +37,8 @@ class ImageView(APIView):
             return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, xml_page_obj)
 
-        # Only XML assets are listed: publish() rebuilds the HTML assets
-        # from them, so an image missing here would break on next publish.
-
-        xml_node = xml_page_obj.get_folder.path
-        xml_node_images = xml_node + '/assets/'
-        xml_path = (xml_page_obj.draft_file or xml_page_obj.file).path
-
-        images_list = list()
-
-        for image in sorted(page_images(xml_path, xml_node_images, xml_page_obj.pk)):
-            name = image.split('_', 1)[-1]
-            source = os.path.join(xml_node_images, image)
-            if os.path.isfile(source):
-                images_list.append({'value': os.path.join('./assets/', image), 'key': name, 'label': name})
-        return Response(data={'images': images_list}, status=status.HTTP_200_OK)
+        images = xml_page_obj.images.select_related('asset').order_by('name')
+        return Response({'images': [image.as_option() for image in images]})
 
     def post(self, request, format=None):
         """
@@ -96,33 +85,18 @@ class ImageView(APIView):
             if payload is not None:
                 stored_name = os.path.splitext(stored_name)[0] + '.webp'
 
-        filename = f'{sha256(xml_page_pk.encode("utf-8")).hexdigest()}_{stored_name}'
-        image_path = f'{xml_page_obj.get_folder.path}/assets/{filename}'
-
-        if os.path.exists(image_path):
-            return Response({'msg': 'Image with this name already exists'}, status=status.HTTP_400_BAD_REQUEST)
-
-        with open(image_path, 'wb') as f:
-            if payload is not None:
-                f.write(payload)
-            else:
-                image.seek(0)
-                for chunk in image.chunks():
-                    f.write(chunk)
-
-        # value must carry the hash prefix, matching the stored filename.
+        with transaction.atomic():
+            page = XMLPage.objects.select_for_update().get(pk=xml_page_obj.pk)
+            if page.images.filter(name=stored_name).exists():
+                return Response({'msg': 'Image with this name already exists'}, status=status.HTTP_400_BAD_REQUEST)
+            content = ContentFile(payload) if payload is not None else image
+            asset = Asset.store(content, stored_name)
+            link = page.images.create(asset=asset, name=stored_name, uploaded=True)
         return Response(
-            {
-                'msg': 'Image uploaded successfully',
-                'image': {
-                    'value': os.path.join('./assets/', filename),
-                    'key': stored_name,
-                    'label': stored_name,
-                },
-            },
-            status=status.HTTP_201_CREATED,
+            {'msg': 'Image uploaded successfully', 'image': link.as_option()}, status=status.HTTP_201_CREATED
         )
 
+    @transaction.atomic
     def delete(self, request):
         """
         Returns the image name and path of a page
@@ -137,23 +111,18 @@ class ImageView(APIView):
         image_name = request.query_params.get('image_name', None)
 
         try:
-            xml_page_obj = XMLPage.objects.get(pk=xml_page_pk)
+            xml_page_obj = XMLPage.objects.select_for_update().get(pk=xml_page_pk)
         except XMLPage.DoesNotExist:
             return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, xml_page_obj)
 
-        # Retrieve Images from XML page and HTML page
+        link = xml_page_obj.images.select_related('asset').filter(name=image_name).first()
+        if not link:
+            return Response({'msg': 'Image does not exist'}, status=status.HTTP_404_NOT_FOUND)
 
-        xml_node = xml_page_obj.get_folder.path
-        xml_node_images = xml_node + '/assets/'
-        image_name = f'{sha256(xml_page_pk.encode("utf-8")).hexdigest()}_{image_name}'
-
-        for image in os.listdir(xml_node_images):
-            if image == image_name:
-                source = os.path.join(xml_node_images, image)
-                if os.path.isfile(source):
-                    os.remove(source)
-
-                    return Response(data={'message': 'Image deleted Sucessfully'}, status=status.HTTP_200_OK)
-
-        return Response({'msg': 'Image does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        if image_in_use(link):
+            return Response(
+                {'msg': 'Remove this image from the page before deleting it'}, status=status.HTTP_409_CONFLICT
+            )
+        link.delete()
+        return Response({'message': 'Image deleted successfully'})

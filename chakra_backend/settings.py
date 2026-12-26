@@ -188,8 +188,8 @@ SECURE_HSTS_PRELOAD = env.bool('SECURE_HSTS_PRELOAD', default=False)
 STATIC_URL = 'static_backend/'
 STATIC_ROOT = os.path.join('/static_backend/')
 
-MEDIA_URL = 'media/'
-MEDIA_ROOT = os.path.join('/media_files/')
+MEDIA_URL = env('MEDIA_URL', default='/media/')
+MEDIA_ROOT = env('MEDIA_ROOT', default='/media_files/')
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 CORS_ALLOW_METHODS = [
@@ -212,7 +212,7 @@ PERSONAL_ROOT = env('PERSONAL_ROOT')
 BASE_PROTECTED_URL = env('BASE_PROTECTED_URL')
 XML_ROOT_URL = env('XML_ROOT_URL')
 HTML_ROOT_URL = env('HTML_ROOT_URL')
-PREVIEW_IMAGE_PATH = env('PREVIEW_IMAGE_PATH')
+PREVIEW_IMAGE_PATH = env('PREVIEW_IMAGE_PATH', default=os.path.join(MEDIA_ROOT, 'preview'))
 TRANSPILER_PATH = env('TRANSPILER_PATH')
 TRANSPILER_COMPONENTS_PATH = env('TRANSPILER_COMPONENTS_PATH')
 SERVER_URL = env('SERVER_URL')

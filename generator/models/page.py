@@ -2,7 +2,6 @@ import os
 import re
 import shutil
 from functools import partial
-from hashlib import sha256
 
 from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.contenttypes.models import ContentType
@@ -16,7 +15,7 @@ from confman.models import Shorturl
 from filemanager.models import File, Folder
 from filemanager.utils.file import create_file
 from generator.models.menu import Menu
-from generator.utils.images import page_images
+from generator.utils.images import copy_legacy_images
 from generator.utils.transpiler import generate_html, get_html_folder_from_xml_folder
 
 XML_FILE_REGEX = r'\.xml$'
@@ -139,6 +138,8 @@ class XMLPage(models.Model):
         Method to publish an XML Page
         """
 
+        from generator.utils.page_assets import sync_page_images
+
         try:
             if republish is True:
                 if self.file is None:
@@ -195,23 +196,9 @@ class XMLPage(models.Model):
         except Exception:
             return (False, 'Error creating Page')
 
-        # Transfer Images for that page
-        html_node = page_obj.get_folder.path
         xml_node = self.get_folder.path
-        html_node_images = html_node + '/assets/'
-        xml_node_images = xml_node + '/assets/'
-
-        os.makedirs(html_node_images, exist_ok=True)
-
-        # Delete existing images in HTML folder for that page
-        for image in os.listdir(html_node_images):
-            if image.startswith(sha256(str(self.pk).encode('utf-8')).hexdigest()):
-                os.remove(os.path.join(html_node_images, image))
-
-        for image in page_images(xml_file.path, xml_node_images, self.pk):
-            source = os.path.join(xml_node_images, image)
-            if os.path.isfile(source):
-                shutil.copyfile(source, os.path.join(html_node_images, image))
+        copy_legacy_images(xml_file.path, os.path.join(page_obj.get_folder.path, 'assets'))
+        sync_page_images(self)
         self._queue_search_indexing()
 
         # Inject a hindi-url meta tag on non-Hindi pages; short-url subdomains

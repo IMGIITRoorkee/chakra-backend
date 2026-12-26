@@ -34,10 +34,13 @@ def unindex_page(xml_page_pk):
 
 
 @shared_task
-def write_xml_hindi(page_data: dict, path: str, page_pk: str):
+def write_xml_hindi(page_data: dict, path: str, page_pk: str, hindi_page_pk=None):
+    from generator.utils.page_assets import sync_page_images
     from generator.utils.write_xml import write_xml
 
     write_xml(page_data, path, is_hindi=True)
+    if hindi_page_pk is not None:
+        sync_page_images(XMLPage.objects.get(pk=hindi_page_pk))
     cache.delete(page_pk)
 
 

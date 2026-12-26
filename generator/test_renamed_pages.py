@@ -50,7 +50,7 @@ class RenamedPageTests(APITestCase):
                 path = os.path.join(settings.PERSONAL_ROOT, item)
                 shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
 
-    def translate(self, _page_data, path, _pk):
+    def translate(self, _page_data, path, _pk, hindi_page_pk):
         """Stands in for the translation task, which writes the draft."""
         with open(path, 'w') as handle:
             handle.write(page_xml('hindi'))

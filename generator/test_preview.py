@@ -1,6 +1,5 @@
 import os
 import shutil
-from hashlib import sha256
 from unittest.mock import patch
 
 from django.conf import settings
@@ -31,13 +30,6 @@ class PreviewTestMixin:
 
         self.assets = os.path.join(self.node.path, 'assets')
         os.makedirs(self.assets, exist_ok=True)
-
-        # Bound at import, so override_settings cannot reach it.
-        self.preview_dir = os.path.join(settings.PERSONAL_ROOT, 'preview')
-        os.makedirs(self.preview_dir, exist_ok=True)
-        patcher = patch('generator.views.preview.PREVIEW_IMAGE_PATH', self.preview_dir)
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
         self.page = self.make_page('index.xml')
         self.client.force_authenticate(user=self.user)
@@ -70,13 +62,6 @@ class PreviewTestMixin:
 
     def touch_draft(self, nanos):
         os.utime(self.page.file.path, ns=(nanos, nanos))
-
-    def add_image(self, payload=b'x' * 64):
-        filename = sha256(str(self.page.pk).encode('utf-8')).hexdigest() + '_photo.png'
-        path = os.path.join(self.assets, filename)
-        with open(path, 'wb') as handle:
-            handle.write(payload)
-        return filename, path
 
 
 @override_settings(CACHES=LOCMEM)
@@ -119,37 +104,12 @@ class PreviewCacheTests(PreviewTestMixin, APITestCase):
 
 
 @override_settings(CACHES=LOCMEM)
-class PreviewImageCopyTests(PreviewTestMixin, APITestCase):
-    @patch('generator.views.preview.generate_html', return_value=b'<html>hi</html>')
-    def test_image_is_copied_on_first_preview(self, _generate):
-        filename, _ = self.add_image()
-        self.preview()
-        self.assertTrue(os.path.isfile(os.path.join(self.preview_dir, filename)))
-
-    @patch('generator.views.preview.generate_html', return_value=b'<html>hi</html>')
-    def test_unchanged_image_is_not_recopied(self, _generate):
-        self.add_image()
-        self.preview()
-        with patch('generator.views.preview.shutil.copyfile') as copy:
-            self.touch_draft(9_000_000_000_000_000_000)
-            self.preview()
-            copy.assert_not_called()
-
-    @patch('generator.views.preview.generate_html', return_value=b'<html>hi</html>')
-    def test_changed_image_is_recopied(self, _generate):
-        _filename, path = self.add_image()
-        self.preview()
-        with open(path, 'wb') as handle:
-            handle.write(b'y' * 128)
-        with patch('generator.views.preview.shutil.copyfile') as copy:
-            self.touch_draft(9_000_000_000_000_000_000)
-            self.preview()
-            copy.assert_called_once()
-
-    @patch('generator.views.preview.generate_html', return_value=b'<html>hi</html>')
-    def test_images_for_other_pages_are_ignored(self, _generate):
-        stray = os.path.join(self.assets, 'deadbeef_other.png')
-        with open(stray, 'wb') as handle:
-            handle.write(b'z')
-        self.preview()
-        self.assertFalse(os.path.isfile(os.path.join(self.preview_dir, 'deadbeef_other.png')))
+class PreviewImageTests(PreviewTestMixin, APITestCase):
+    @patch('generator.views.preview.generate_html', return_value=b'<img src="/media/assets/a.webp">')
+    def test_preview_and_cache_hit_do_not_scan_or_copy_images(self, generate):
+        with patch('shutil.copyfile') as copy, patch('os.listdir') as scan:
+            for _ in range(2):
+                self.assertContains(self.preview(), '/media/assets/a.webp')
+        copy.assert_not_called()
+        scan.assert_not_called()
+        generate.assert_called_once()

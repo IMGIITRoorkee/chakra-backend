@@ -128,7 +128,7 @@ class ConvertHindiOverwriteTests(APITestCase):
                 response = self.convert(data, format=content_type)
 
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
-                self.assertEqual(self.queue.call_args.args[1:], (hindi.draft_file.path, str(self.page.pk)))
+                self.assertEqual(self.queue.call_args.args[1:], (hindi.draft_file.path, str(self.page.pk), hindi.pk))
         self.assertEqual(XMLPage.objects.count(), 2)
 
     def test_confirmed_conversion_of_a_published_page_writes_a_draft(self):
