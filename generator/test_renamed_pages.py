@@ -72,10 +72,14 @@ class RenamedPageTests(APITestCase):
             f'/generator/xml_pages/{page.pk}/update_head/', {'title': title, 'description': 'd'}, format='json'
         )
 
-    def convert(self, page=None):
+    def convert(self, page=None, overwrite=False, expected=status.HTTP_200_OK):
         cache.clear()  # the last conversion has finished
-        response = self.client.post(f'/generator/xml_pages/{(page or self.page).pk}/convert_hindi/')
-        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.post(
+            f'/generator/xml_pages/{(page or self.page).pk}/convert_hindi/',
+            {'force_overwrite': overwrite},
+            format='json',
+        )
+        self.assertEqual(response.status_code, expected, response.data)
 
     def english(self, hindi):
         return self.client.get(f'/generator/xml_pages/{hindi.pk}/eng/')
@@ -88,7 +92,8 @@ class RenamedPageTests(APITestCase):
         [hindi] = self.hindi_pages()
 
         self.assertEqual(self.rename(self.page, 'About us').status_code, status.HTTP_200_OK)
-        self.convert()
+        self.convert(expected=status.HTTP_409_CONFLICT)
+        self.convert(overwrite=True)
 
         self.assertEqual(self.hindi_pages(), [hindi])
         self.assertEqual(hindi.draft_file.file_name, 'about.xml.draft')
@@ -97,7 +102,8 @@ class RenamedPageTests(APITestCase):
         hindi = self.published('about', folder=self.hindi_folder)
         self.rename(self.page, 'About us')
 
-        self.convert()
+        self.convert(expected=status.HTTP_409_CONFLICT)
+        self.convert(overwrite=True)
 
         self.assertEqual(self.hindi_pages(), [hindi])
         hindi.refresh_from_db()
@@ -116,7 +122,7 @@ class RenamedPageTests(APITestCase):
         draft = XMLPage.objects.create(title='Renamed', draft_file=self.file(self.folder, 'news.xml.draft', 'news'))
 
         self.convert(draft)
-        self.convert(draft)
+        self.convert(draft, overwrite=True)
 
         [hindi] = self.hindi_pages()
         self.assertEqual(hindi.draft_file.file_name, 'news.xml.draft')
