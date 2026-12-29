@@ -76,5 +76,7 @@ def _is_quick_save(newest, action, user):
 
 
 def _remove_old_versions(xml_page):
-    kept = xml_page.versions.values_list('pk', flat=True)[:MAX_PAGE_VERSIONS]
+    # By when they were added, not by `time`: `keep_current` gives a version the time its file was written, so by
+    # `time` it would often be the oldest, and removed again straight away.
+    kept = xml_page.versions.order_by('-pk').values_list('pk', flat=True)[:MAX_PAGE_VERSIONS]
     xml_page.versions.exclude(pk__in=list(kept)).delete()

@@ -197,6 +197,24 @@ class PageVersionTests(APITestCase):
         # It was published before there was a history, so nobody knows by whom.
         self.assertIsNone(self.versions()[-1]['user'])
 
+    def test_publishing_with_a_full_history_keeps_the_page_it_replaces(self):
+        with patch('generator.utils.page_history.MAX_PAGE_VERSIONS', 3):
+            for text in ('one', 'two', 'three', 'four'):
+                self.save(text)
+                self.wait(minutes=10)
+
+            self.assertEqual(self.publish().status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                self.history(), [('Published', 'four'), ('Modified', 'four'), ('Published', 'published before')]
+            )
+
+            # The next save doesn't push it out either, though it has the oldest time.
+            self.wait(minutes=10)
+            self.save('five')
+            self.assertEqual(
+                self.history(), [('Modified', 'five'), ('Published', 'four'), ('Published', 'published before')]
+            )
+
     def test_publishing_again_without_a_draft_adds_nothing(self):
         self.save('new')
         self.publish()
