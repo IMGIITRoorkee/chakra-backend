@@ -109,6 +109,31 @@ Choose a new, unused index name and run one rebuild at a time. Search stays avai
 
 The command refreshes the new index and switches the alias atomically only after all pages succeed. It leaves the previous index in place. On a page failure, inspect the reported page IDs, correct the data and retry with a fresh name. Partial folder repairs cannot switch the alias.
 
+## Create faculty pages in bulk
+
+Two commands create draft pages for many departments or centres at once. Each reads a UTF-8 CSV file:
+
+```sh
+python manage.py generate_faculty_lists lists.csv --dry-run
+python manage.py generate_faculty_profiles profiles.csv --dry-run
+```
+
+`generate_faculty_lists` adds a `Faculties` page to each department. `code` is the department code Channel i uses:
+
+```csv
+department,code
+Physics Department,ph
+```
+
+`generate_faculty_profiles` adds one page per person to the department's `People/Faculty` folder:
+
+```csv
+department,employee_id,name,designation
+Physics Department,900001,Asha Example,Professor
+```
+
+`department` is the folder's name, or its full path such as `XML/Departments/Physics Department` if several folders share the name. A mistake anywhere in the file stops the command before it creates any page. Pages that already exist are skipped, so a file can be run again after adding rows. `--dry-run` lists the pages without creating them.
+
 ## Project structure
 
 | Path | What it is |
@@ -118,7 +143,6 @@ The command refreshes the new index and switches the alias atomically only after
 | [`generator/`](generator) | Pages: XML and JSON conversion, drafts, preview, publish, Hindi conversion, menus, headers, footers, images, search, templates |
 | [`filemanager/`](filemanager) | Folder and file models for the site tree, and the file manager API |
 | [`confman/`](confman) | Short URL and subdomain requests, approvals, emails and generated proxy configs |
-| [`scripts/`](scripts) | One-off maintenance scripts |
 | [`.github/`](.github) | CI workflows, PR template and the PR description and comment checks |
 | `gunicorn_config.py`, `supervisord.conf` | Process settings for production |
 | [`Makefile`](Makefile) | Shortcuts for lint, format, check and test |
