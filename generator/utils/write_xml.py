@@ -138,17 +138,30 @@ def validate_link(url):
         return url
 
 
+# The URL of a markdown link, and a URL written out in the text.
+URL_IN_TEXT = re.compile(r'(?<=\]\()[^)]*(?=\))|https?://[^\s<>()\[\]]+', re.IGNORECASE)
+
+
+def lower_but_urls(text: str) -> str:
+    """The text in lower case, as the translation service is sent it, with every URL as typed."""
+    parts, end = [], 0
+    for url in URL_IN_TEXT.finditer(text):
+        parts += [text[end : url.start()].lower(), url.group()]
+        end = url.end()
+    return ''.join(parts) + text[end:].lower()
+
+
 def to_hindi(innerText: str) -> str:
+    """The text in Hindi, or the text itself when the service answers with an error."""
     response = requests.post(
         HINDI_SUPPORT_API_URL,
-        data=generate_post_hindiconversion_data(innerText.strip().lower()),
+        data=generate_post_hindiconversion_data(lower_but_urls(innerText.strip())),
         timeout=HINDI_TRANSLATION_TIMEOUT,
     )
     json_response = response.json()
-    err = json_response.get('error', False)
-    if not err:
-        translated_response = html_to_markdown(json_response['translatedText'])
-        return translated_response
+    if json_response.get('error', False) or not json_response.get('translatedText'):
+        return innerText
+    return html_to_markdown(json_response['translatedText'])
 
 
 def json_to_xml(data: dict, is_hindi=False):
