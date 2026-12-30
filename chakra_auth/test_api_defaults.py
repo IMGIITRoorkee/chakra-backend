@@ -50,7 +50,7 @@ class AuthenticationDefaultsTests(APITestCase):
         response = client.post('/generator/publish_page/', {'xml_page_pk': 1})
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertIn('CSRF', str(response.data['detail']))
+        self.assertIn('CSRF', response.data['msg'])
 
 
 @override_settings(CACHES=LOCMEM)

@@ -1,13 +1,14 @@
 from django.apps import apps
 from django.db.models import Q
 from django.template.loader import render_to_string
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from chakra_auth.permissions import IsConfAdmin
+from chakra_backend.api_errors import lookup
 from chakra_backend.settings import CONFMAN_BASE_URL
 from confman.constants import *
 from confman.models import Subdomain
@@ -84,7 +85,7 @@ class SubdomainViewset(ModelViewSet):
     @action(detail=True, methods=['get'], permission_classes=[IsConfAdmin])
     def approve(self, request, pk=None):
         # Approve request
-        subdomainInstance = Subdomain.objects.get(pk=pk)
+        subdomainInstance = lookup(Subdomain, pk)
         subdomainInstance.approval_status = APPROVED_STATUS
         subdomainInstance.save(update_fields=['approval_status'])
         if subdomainInstance.requesting_person:
@@ -97,8 +98,9 @@ class SubdomainViewset(ModelViewSet):
 
     @action(detail=True, methods=['get', 'post'], permission_classes=[IsConfAdmin])
     def reject(self, request, pk=None):
-        # Reject request
-        subdomainInstance = Subdomain.objects.get(pk=pk)
+        if not request.data.get('rejection_reason'):
+            raise exceptions.ValidationError('rejection_reason is required.')
+        subdomainInstance = lookup(Subdomain, pk)
         was_approved = subdomainInstance.approval_status == APPROVED_STATUS
         subdomainInstance.approval_status = DECLINED_STATUS
         subdomainInstance.rejection_reason = request.data['rejection_reason']
@@ -135,25 +137,19 @@ class SubdomainViewset(ModelViewSet):
 
     @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
     def get_folder_subdomains(self, request, pk=None):
-        try:
-            folder = Folder.objects.get(pk=pk)
-        except Folder.DoesNotExist:
-            return Response({'error': 'Folder does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
+        folder = lookup(Folder, pk)
         if not self.maintains(request.user, folder):
-            return Response({'error': 'User requesting is not a maintainer'}, status=status.HTTP_403_FORBIDDEN)
+            raise exceptions.PermissionDenied('User requesting is not a maintainer')
         return Response(
             {'subdomains': SubdomainRetrieveSerializer(self.fetch_folder_subdomains(folder), many=True).data}
         )
 
     @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
     def get_page_subdomains(self, request, pk=None):
-        try:
-            xml_page = XMLPage.objects.get(pk=pk)
-        except XMLPage.DoesNotExist:
-            return Response({'error': 'Page does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
+        xml_page = lookup(XMLPage, pk)
 
         if not self.maintains(request.user, xml_page):
-            return Response({'error': 'Requesting user must be a maintainer'}, status=status.HTTP_403_FORBIDDEN)
+            raise exceptions.PermissionDenied('Requesting user must be a maintainer')
         folder = xml_page.get_folder
         return Response(
             {'subdomains': SubdomainRetrieveSerializer(self.fetch_folder_subdomains(folder), many=True).data}
@@ -161,10 +157,7 @@ class SubdomainViewset(ModelViewSet):
 
     @action(detail=True, methods=['get'], permission_classes=[HasFolderOwnerPermission])
     def get_homepages(self, request, pk=None):
-        try:
-            folder = Folder.objects.get(pk=str(pk))
-        except Folder.DoesNotExist:
-            return Response({'error': 'Folder does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
+        folder = lookup(Folder, pk)
         files = folder.files.filter(Q(xml_page__isnull=False))
         xml_pages = XMLPage.objects.filter(file__in=files)
         return Response({'pages': XMLPageSerializer(xml_pages, many=True).data}, status=status.HTTP_200_OK)

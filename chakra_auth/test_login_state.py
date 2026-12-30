@@ -21,7 +21,7 @@ class LoginStateHeaderTests(TestCase):
 
     def assert_refused(self, response, exchange_code):
         self.assertEqual(response.status_code, 400)
-        self.assertIsNone(response.json()['user'])
+        self.assertEqual(response.json(), {'msg': 'Login state is missing', 'code': 'validation_error'})
         exchange_code.assert_not_called()
         self.assertFalse(ChakraUser.objects.filter(id=7).exists())
 

@@ -144,6 +144,10 @@ def check_table_url(url):
     return True, 'ok'
 
 
+class SheetError(ValueError):
+    """A spreadsheet error that the editor can display directly."""
+
+
 def fetch_csv(url):
     url = url.strip()
     gid = parse_qs(urlparse(url).query).get('gid', [''])[0]
@@ -153,13 +157,13 @@ def fetch_csv(url):
             content = _read_capped(_open(session, url))
     except requests.Timeout as e:
         logger.warning('Table data fetch timed out for %r: %s', url, e)
-        raise ValueError(
+        raise SheetError(
             f"Couldn't load {sheet} for a table: timed out after {CSV_FETCH_TIMEOUT_SECONDS}s. "
             'Check the link and try again.'
         ) from e
     except (requests.RequestException, FetchRefused) as e:
         logger.warning('Table data fetch failed for %r: %s: %s', url, type(e).__name__, e)
-        raise ValueError(f"Couldn't load {sheet} for a table. Check the link and try again.") from e
+        raise SheetError(f"Couldn't load {sheet} for a table. Check the link and try again.") from e
     return content
 
 
@@ -186,9 +190,9 @@ def read_rows(text):
         # newline='' keeps a line break typed inside a cell.
         rows = [row for row in csv.reader(io.StringIO(text, newline='')) if row]
     except csv.Error as e:
-        raise ValueError(f"Couldn't read the Google Sheet for a table: {e}.") from e
+        raise SheetError(f"Couldn't read the Google Sheet for a table: {e}.") from e
     if not rows:
-        raise ValueError('The Google Sheet for a table is empty.')
+        raise SheetError('The Google Sheet for a table is empty.')
     width = max(len(row) for row in rows)
     return [row + [''] * (width - len(row)) for row in rows]
 

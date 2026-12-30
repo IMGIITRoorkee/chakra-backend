@@ -113,8 +113,8 @@ class PreviewCacheTests(PreviewTestMixin, APITestCase):
 
     @patch('generator.views.preview.generate_html', side_effect=Exception('transpiler exploded'))
     def test_failures_are_not_cached(self, generate):
-        self.assertEqual(self.preview().status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(self.preview().status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.preview().status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(self.preview().status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
         self.assertEqual(generate.call_count, 2)
 
 

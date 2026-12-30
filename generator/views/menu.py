@@ -3,7 +3,7 @@ import json
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.db.models import Q
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -11,6 +11,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import Permission
+from chakra_backend.api_errors import lookup, required_id
 from filemanager.utils.folder import folder_is_hindi, get_folder_from_path
 from generator.constants import CACHE_HINDI_MENU_CREATION_TIMEOUT
 from generator.models import Menu, XMLPage
@@ -27,12 +28,7 @@ class MenuViewSet(ModelViewSet):
     http_method_names = ['get', 'put']
 
     def retrieve(self, request, pk):
-        if pk is None:
-            return Response('Menu Id not given', status=status.HTTP_400_BAD_REQUEST)
-        try:
-            menu = Menu.objects.get(id=pk)
-        except Menu.DoesNotExist:
-            return Response('Menu does not exist', status=status.HTTP_404_NOT_FOUND)
+        menu = lookup(Menu, pk)
 
         self.check_object_permissions(request, menu)
 
@@ -44,13 +40,10 @@ class MenuViewSet(ModelViewSet):
     def update(self, request, pk):
         menu = request.data.get('menu', None)
         if menu is None:
-            return Response('Menu not given', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Menu not given')
 
         menu = json.dumps(menu)
-        try:
-            instance = Menu.objects.get(id=pk)
-        except Menu.DoesNotExist:
-            return Response('Menu does not exist', status=status.HTTP_404_NOT_FOUND)
+        instance = lookup(Menu, pk)
 
         self.check_object_permissions(request, instance)
 
@@ -117,16 +110,13 @@ class MenuViewSet(ModelViewSet):
         """
         xml_page_id = request.GET.get('xml_page', None)
         if xml_page_id is None:
-            return Response({'msg': 'Missing parameter xml Page ID'}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Missing parameter xml Page ID')
 
-        try:
-            xml_obj = XMLPage.objects.get(id=int(xml_page_id))
-        except XMLPage.DoesNotExist:
-            return Response({'msg': 'XML Page Does Not Exist'}, status=status.HTTP_404_NOT_FOUND)
+        xml_obj = lookup(XMLPage, required_id(xml_page_id, 'xml_page'))
 
         menu = xml_obj.get_menu_for_page
         if menu is None:
-            return Response({'msg': 'Menu not found'}, status=status.HTTP_404_NOT_FOUND)
+            raise exceptions.NotFound('Menu not found')
         data = MenuDetailSerializer(menu).data
         menu = read_menu(data['menu'])
         data['menu'] = json.dumps(menu)

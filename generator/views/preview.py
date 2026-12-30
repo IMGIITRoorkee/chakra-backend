@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from chakra_backend.api_errors import lookup, required_id
 from chakra_backend.settings import PREVIEW_IMAGE_PATH
 from generator.constants import CACHE_PREVIEW_TIMEOUT
 from generator.models import XMLPage
@@ -50,15 +51,7 @@ class PreviewDraftPageView(APIView):
 
         xml_page_pk = request.query_params.get('xml_page_pk', None)
 
-        try:
-            xml_page_obj = XMLPage.objects.get(pk=int(xml_page_pk))
-        except XMLPage.DoesNotExist:
-            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
-        except ValueError as ve:
-            return Response({'error': f'{ve}'}, status.HTTP_404_NOT_FOUND)
-        except AttributeError as ae:
-            return Response({'error': f'{ae}'}, status.HTTP_404_NOT_FOUND)
-
+        xml_page_obj = lookup(XMLPage, required_id(xml_page_pk, 'xml_page_pk'))
         self.check_object_permissions(request, xml_page_obj)
         html_content = ''
 
@@ -75,10 +68,7 @@ class PreviewDraftPageView(APIView):
         html_content = cache.get(cache_key)
 
         if html_content is None:
-            try:
-                html_content = generate_html(input_xml_path, write_stdout=True)
-            except Exception as e:
-                return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+            html_content = generate_html(input_xml_path, write_stdout=True)
             cache.set(cache_key, html_content, CACHE_PREVIEW_TIMEOUT)
 
         xml_node_images = os.path.join(xml_page_obj.get_folder.path, 'assets')

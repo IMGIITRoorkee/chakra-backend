@@ -1,6 +1,6 @@
 from celery.result import AsyncResult
 from django.core.cache import cache
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -9,6 +9,7 @@ from chakra_auth.constants import (
     PUBLISHED,
 )
 from chakra_auth.throttles import LimitBeforePermissionMixin
+from chakra_backend.api_errors import lookup, required_id
 from filemanager.models import Folder
 from generator.constants import CACHE_PUBLISH_ALL_TIMEOUT
 from generator.models import EditLog, XMLPage
@@ -41,12 +42,8 @@ class PublishPageView(APIView):
         """
 
         xml_page_pk = request.data.get('xml_page_pk', None)
-        request.data.get('page_data', None)
 
-        try:
-            xml_page_obj = XMLPage.objects.get(pk=int(xml_page_pk))
-        except XMLPage.DoesNotExist:
-            return Response({'msg': 'XMLPage does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        xml_page_obj = lookup(XMLPage, required_id(xml_page_pk, 'xml_page_pk'))
 
         self.check_object_permissions(request, xml_page_obj)
 
@@ -55,14 +52,13 @@ class PublishPageView(APIView):
         if (published, message) == (False, "Draft doesn't exist"):
             published, message = xml_page_obj.publish()
 
-        res_status = status.HTTP_200_OK
-
-        if published is False:
-            res_status = status.HTTP_400_BAD_REQUEST
+        if not published:
+            if message == 'Republish True but no XML file':
+                raise exceptions.NotFound('Save the page before publishing.')
+            raise exceptions.ValidationError('Page publishing failed.')
 
         EditLog.objects.create(user=request.user, page=xml_page_obj, action=PUBLISHED)
-
-        return Response({'msg': message}, status=res_status)
+        return Response({'msg': message}, status=status.HTTP_200_OK)
 
 
 class PublishFacultyProfileView(LimitBeforePermissionMixin, APIView):
@@ -83,17 +79,12 @@ class PublishFacultyProfileView(LimitBeforePermissionMixin, APIView):
         emp_id = request.data.get('employee_id', None)
         dept = request.data.get('dept', None)
 
-        (fac_prof_xml, republish, error, response) = get_faculty_details(dept=dept, emp_id=emp_id)
-        if error:
-            return response
+        fac_prof_xml, republish = get_faculty_details(dept=dept, emp_id=emp_id)
 
-        success, msg = fac_prof_xml.publish(republish=republish)
-        if success:
-            return Response(
-                status=status.HTTP_200_OK, data={'url': XMLPageSerializer(fac_prof_xml).data.get('link', None)}
-            )
-        else:
-            return Response(status=status.HTTP_400_BAD_REQUEST, data=msg)
+        success, _ = fac_prof_xml.publish(republish=republish)
+        if not success:
+            raise exceptions.ValidationError('Faculty profile publishing failed.')
+        return Response({'url': XMLPageSerializer(fac_prof_xml).data.get('link')})
 
 
 class PublishAllPageView(APIView):
@@ -124,10 +115,7 @@ class PublishAllPageView(APIView):
         all_pages = request.data.get('all', True)
         include_draft = request.data.get('include_draft', False)
 
-        try:
-            folder_obj = Folder.objects.get(pk=folder_pk)
-        except Folder.DoesNotExist:
-            return Response({'msg': 'Foldr does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        folder_obj = lookup(Folder, required_id(folder_pk, 'folder_pk'))
 
         self.check_object_permissions(request, folder_obj)
         cache.delete(publish_result_key(folder_obj.pk))
@@ -151,7 +139,7 @@ class PollStateAPIView(APIView):
     def get(self, request):
         folder_id = request.GET.get('folder_id')
         if not folder_id:
-            return Response({'msg': 'No folder_id in parametrs'}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('folder_id is required')
 
         task_id = cache.get(str(folder_id))
         if task_id:

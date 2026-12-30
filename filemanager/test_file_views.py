@@ -110,9 +110,10 @@ class FileBadInputTests(StaticFolderTestCase):
     def post(self, action, data=None, **kwargs):
         return self.client.post(f'/filemanager/files/{self.file.pk}/{action}/', data or {}, **kwargs)
 
-    def assert_refused(self, response, message):
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.content.decode(), message)
+    def assert_refused(self, response, message, expected=400):
+        self.assertEqual(response.status_code, expected)
+        code = 'not_found' if expected == 404 else 'validation_error'
+        self.assertEqual(response.json(), {'msg': message, 'code': code})
         self.assertEqual(os.listdir(self.ordinary.path), ['notes.html'])
         self.assertEqual(File.objects.count(), 1)
 
@@ -125,7 +126,7 @@ class FileBadInputTests(StaticFolderTestCase):
     def test_copy_and_move_refuse_a_destination_that_does_not_exist(self):
         for action in ('copy_file', 'move_file'):
             with self.subTest(action=action):
-                self.assert_refused(self.post(action, {'destination': 999999}), 'destination folder doesnot found')
+                self.assert_refused(self.post(action, {'destination': 999999}), 'Folder does not exist', 404)
 
     def test_rename_needs_a_new_name(self):
         for data in ({}, {'new_name': ''}):

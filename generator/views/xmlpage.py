@@ -5,13 +5,11 @@ from hashlib import sha256
 
 from celery.result import AsyncResult
 from django.core.cache import cache
-from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from lxml import etree as ET
-from rest_framework import mixins, status, viewsets
+from rest_framework import exceptions, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -22,6 +20,7 @@ from chakra_auth.models import (
     Permission,
 )
 from chakra_auth.throttles import LimitBeforePermissionMixin
+from chakra_backend.api_errors import Conflict, lookup, required_id
 from chakra_backend.settings import PERSONAL_ROOT
 from confman.serializers import ShortUrlRetrieveSerializer
 from filemanager.models import Folder
@@ -40,6 +39,7 @@ from generator.tasks import unindex_page, write_xml_hindi
 from generator.utils.get_faculty_details import get_faculty_details
 from generator.utils.head_component import get_head_component
 from generator.utils.images import copy_page_images, page_images, rewrite_image_references
+from generator.utils.parse_csv import SheetError
 from generator.utils.parse_xml import json_from_file, parse_xml_file
 from generator.utils.write_meta import get_breadcrumb_children, get_new_json
 from generator.utils.write_xml import json_to_xml, write_xml
@@ -84,20 +84,12 @@ class XMLPageViewset(
 
     def _get_page(self, pk):
         """The page with this id. Raises NotFound, which is answered with a 404."""
-        try:
-            return XMLPage.objects.get(pk=int(pk))
-        except (XMLPage.DoesNotExist, TypeError, ValueError):
-            # Some actions used to answer under `msg` and others under `error`.
-            message = 'XMLPage does not exist'
-            raise NotFound({'msg': message, 'error': message}) from None
+        return lookup(XMLPage, pk)
 
     def retrieve(self, request, pk):
         """
         Returns the JSON for XML Page
         """
-
-        if pk is None:
-            return Response({'error': 'Bad Request'}, status.HTTP_400_BAD_REQUEST)
 
         xml_page_obj = self._get_page(pk)
 
@@ -143,27 +135,21 @@ class XMLPageViewset(
         template_id = request.data.get('template_id', None)
         try:
             template_id = int(template_id)
-        except ValueError:
+        except (TypeError, ValueError):
             template_id = None
-        if parent_node_pk is None or title is None:
-            return Response({'msg': 'Missing parameter filename or parent_node_pk'}, status=status.HTTP_400_BAD_REQUEST)
+        if parent_node_pk is None or not isinstance(title, str) or not title.strip():
+            raise exceptions.ValidationError('title and parent_node_pk are required.')
 
-        try:
-            parent_node = Folder.objects.get(pk=parent_node_pk)
-        except Folder.DoesNotExist:
-            return Response({'msg': 'Parent node does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        parent_node = lookup(Folder, required_id(parent_node_pk, 'parent_node_pk'))
 
         if title_used_in_folder(title, parent_node_pk):
-            return Response(
-                {'msg': 'XMLPage with Title already exists with the given name'}, status=status.HTTP_400_BAD_REQUEST
-            )
+            raise exceptions.ValidationError('XMLPage with Title already exists with the given name')
 
+        if not isinstance(page_maintainers, list):
+            raise exceptions.ValidationError('page_maintainers must be a list.')
         chakra_users = []
         for _pk in page_maintainers:
-            try:
-                chakra_user_obj = ChakraUser.objects.get(pk=_pk)
-            except ChakraUser.DoesNotExist:
-                return Response({'msg': f'ChakraUser with id {_pk} does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            chakra_user_obj = lookup(ChakraUser, required_id(_pk, 'user_id'))
             chakra_users.append(chakra_user_obj)
         try:
             # Make a draft file for the XMLPage
@@ -181,8 +167,10 @@ class XMLPageViewset(
                 json_result = get_new_json(description=description, xml_page=xml_page_obj, template_id=template_id)
                 write_xml(json_result, xml_page_obj.draft_file.path)
 
-        except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except SheetError as exc:
+            raise exceptions.ValidationError(str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            raise exceptions.ValidationError('Invalid page data.') from exc
 
         serializer = XMLPageSerializer(xml_page_obj, many=False, context={'request': request})
 
@@ -209,8 +197,8 @@ class XMLPageViewset(
         self.check_object_permissions(request, xml_page_obj)
 
         page_data = request.data.get('page_data', {})
-        if not page_data:
-            return Response({'msg': 'Missing parameter page_data'}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(page_data, dict) or not page_data:
+            raise exceptions.ValidationError('Missing parameter page_data')
 
         try:
             with transaction.atomic():
@@ -224,8 +212,10 @@ class XMLPageViewset(
                     xml_page_obj.draft_file = draft_file
                     xml_page_obj.save()
                 write_xml(page_data, xml_page_obj.draft_file.path)
-        except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except SheetError as exc:
+            raise exceptions.ValidationError(str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            raise exceptions.ValidationError('Invalid page data.') from exc
 
         EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
 
@@ -347,12 +337,12 @@ class XMLPageViewset(
 
         node_maintainer = xmlpage.get_node_maintainers_permissions.filter(user=request.user).exists()
         if not node_maintainer and not request.user.is_chakra_admin:
-            return Response({'error': 'You do not have permission to duplicate a page'}, status.HTTP_401_UNAUTHORIZED)
+            raise exceptions.PermissionDenied('You do not have permission to duplicate a page')
 
         title = request.data.get('title', None)
 
-        if title is None:
-            return Response({'msg': 'Missing parameter title'}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(title, str) or not title.strip():
+            raise exceptions.ValidationError('Missing parameter title')
 
         xml_file = xmlpage.file
         if xml_file is None:
@@ -360,12 +350,9 @@ class XMLPageViewset(
 
         # The copy goes into the source page's folder, so that's where the title must be free.
         if title_used_in_folder(title, xml_file.folder.pk):
-            return Response({'msg': 'Page with given name already exists'}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Page with given name already exists')
 
-        try:
-            file = create_file(parent_folder=xml_file.folder, file_name=f'{title}.xml.draft', override=False)
-        except ValidationError as error:
-            return Response({'msg': ' '.join(error.messages)}, status=status.HTTP_400_BAD_REQUEST)
+        file = create_file(parent_folder=xml_file.folder, file_name=f'{title}.xml.draft', override=False)
 
         path_duplicate_file = os.path.join(PERSONAL_ROOT, file.relative_path)
         shutil.copy(xml_file.path, path_duplicate_file)
@@ -410,7 +397,7 @@ class XMLPageViewset(
             }
             return Response(data, status.HTTP_200_OK)
 
-        return Response({'error': 'You do not have permission to perform this action'}, status.HTTP_401_UNAUTHORIZED)
+        raise exceptions.PermissionDenied('You do not have permission to perform this action')
 
     @action(methods=['get'], detail=True, url_name='restore_publish', url_path='restore_publish')
     def restore_publish(self, request, pk):
@@ -419,15 +406,12 @@ class XMLPageViewset(
         self.check_object_permissions(request, xmlpage)
 
         if xmlpage.file is None:
-            return Response({'msg': 'Page has not been published yet'}, status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Page has not been published yet')
 
         if xmlpage.draft_file is None:
-            return Response({'msg': 'Page is already at latest published version'}, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            xmlpage.draft_file.delete()
-            xmlpage.draft_file = None
-        except:
-            return Response({'msg': 'Page restoring failed'})
+            raise exceptions.ValidationError('Page is already at latest published version')
+        xmlpage.draft_file.delete()
+        xmlpage.draft_file = None
 
         return Response({'msg': 'Page restored to previous published version'}, status=status.HTTP_200_OK)
 
@@ -444,16 +428,13 @@ class XMLPageViewset(
         # see if existing page title is different from new title, and if new title is not blank(or only whitespace)
         if xml_page_obj.title != page_title and len(page_title.replace(' ', '')) != 0:
             if title_used_in_folder(page_title, xml_page_obj.get_folder.pk, except_pk=xml_page_obj.pk):
-                return Response({'msg': 'Page with given name already exists'}, status=status.HTTP_400_BAD_REQUEST)
+                raise exceptions.ValidationError('Page with given name already exists')
             xml_page_obj.title = page_title
             xml_page_obj.save()
 
         head_json = get_head_component(page_title, page_description, page_search_keywords)
 
-        try:
-            tree = parse_xml_file((xml_page_obj.draft_file or xml_page_obj.file).path)
-        except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        tree = parse_xml_file((xml_page_obj.draft_file or xml_page_obj.file).path)
 
         root = tree.getroot()
 
@@ -518,7 +499,7 @@ class XMLPageViewset(
             # Hindi pages used to be named after the title, which a renamed English page doesn't share with its file.
             matches = [page for page in XMLPage.objects.filter(title=title) if page.get_folder.path == eng_folder_name]
             if len(matches) != 1:
-                return Response({'msg': 'The English page was not found'}, status=status.HTTP_404_NOT_FOUND)
+                raise exceptions.NotFound('The English page was not found')
             xml_path = (matches[0].file or matches[0].draft_file).path
 
         json_data, id = json_from_file(xml_path)
@@ -535,52 +516,48 @@ class XMLPageViewset(
         page_data, _ = json_from_file(xmlpage.draft_file.path if xmlpage.draft_file else xmlpage.file.path)
 
         if not page_data:
-            return Response({'msg': 'Error reading xml file'}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Error reading xml file')
 
         hindi_folder = get_folder_from_path(
             xmlpage.draft_file.folder.path if xmlpage.draft_file else xmlpage.file.folder.path, True
         )
-        try:
-            # The two pages share a file name, not a title: renaming a page leaves its file and its address alone.
-            draft_name = f'{xmlpage.file.file_name}.draft' if xmlpage.file else xmlpage.draft_file.file_name
-            xml_page_hindi_obj = XMLPage.objects.filter(
-                Q(draft_file__folder=hindi_folder, draft_file__file_name=draft_name)
-                | Q(file__folder=hindi_folder, file__file_name=draft_name.removesuffix('.draft'))
-            ).first()
+        # The two pages share a file name, not a title: renaming a page leaves its file and its address alone.
+        draft_name = f'{xmlpage.file.file_name}.draft' if xmlpage.file else xmlpage.draft_file.file_name
+        xml_page_hindi_obj = XMLPage.objects.filter(
+            Q(draft_file__folder=hindi_folder, draft_file__file_name=draft_name)
+            | Q(file__folder=hindi_folder, file__file_name=draft_name.removesuffix('.draft'))
+        ).first()
 
-            if cache.get(str(pk)):
-                task = AsyncResult(cache.get(str(pk)))
-                data = task.result or task.state
-                if data == 'PENDING':
-                    return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
+        if cache.get(str(pk)):
+            task = AsyncResult(cache.get(str(pk)))
+            data = task.result or task.state
+            if data == 'PENDING':
+                return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
 
-            if xml_page_hindi_obj is None:
-                xml_page_hindi_obj = XMLPage.objects.create(title=f'{xmlpage.title}')
-            elif str(request.data.get('force_overwrite')).lower() != 'true':
-                return Response({'msg': HINDI_VERSION_EXISTS}, status=status.HTTP_409_CONFLICT)
+        if xml_page_hindi_obj is None:
+            xml_page_hindi_obj = XMLPage.objects.create(title=f'{xmlpage.title}')
+        elif str(request.data.get('force_overwrite')).lower() != 'true':
+            raise Conflict(HINDI_VERSION_EXISTS)
 
-            if not xml_page_hindi_obj.draft_file:
-                draft_file = create_file(parent_folder=hindi_folder, file_name=draft_name, override=False)
-                xml_page_hindi_obj.draft_file = draft_file
-                xml_page_hindi_obj.save()
-                xml_node = xmlpage.get_folder.path
-                xml_node_images = os.path.join(xml_node, 'assets')
-                xml_hindi_node_images = os.path.join(hindi_folder.path, 'assets')
-                if not os.path.isdir(xml_hindi_node_images):
-                    os.makedirs(xml_hindi_node_images)
+        if not xml_page_hindi_obj.draft_file:
+            draft_file = create_file(parent_folder=hindi_folder, file_name=draft_name, override=False)
+            xml_page_hindi_obj.draft_file = draft_file
+            xml_page_hindi_obj.save()
+            xml_node = xmlpage.get_folder.path
+            xml_node_images = os.path.join(xml_node, 'assets')
+            xml_hindi_node_images = os.path.join(hindi_folder.path, 'assets')
+            if not os.path.isdir(xml_hindi_node_images):
+                os.makedirs(xml_hindi_node_images)
 
-                xml_path = (xmlpage.draft_file or xmlpage.file).path
-                for image in page_images(xml_path, xml_node_images, xmlpage.pk):
-                    source = os.path.join(xml_node_images, image)
-                    destination = os.path.join(xml_hindi_node_images, image)
-                    if os.path.isfile(source):
-                        shutil.copyfile(source, destination)
+            xml_path = (xmlpage.draft_file or xmlpage.file).path
+            for image in page_images(xml_path, xml_node_images, xmlpage.pk):
+                source = os.path.join(xml_node_images, image)
+                destination = os.path.join(xml_hindi_node_images, image)
+                if os.path.isfile(source):
+                    shutil.copyfile(source, destination)
 
-            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
-            cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)
-
-        except Exception as e:
-            return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
+        cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)
 
         EditLog.objects.create(user=request.user, page=xmlpage, action=MODIFIED)
         return Response({'msg': 'Page Conversion Initiated'}, status=status.HTTP_200_OK)
@@ -593,14 +570,13 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
     def post(self, request):
         emp_id = request.data.get('employee_id', None)
         dept = request.data.get('dept', None)
-        (fac_prof_xml, _, error, response) = get_faculty_details(dept=dept, emp_id=emp_id)
-        if error:
-            return response
+        fac_prof_xml, _ = get_faculty_details(dept=dept, emp_id=emp_id)
 
         action = request.data.get('action', None)
         file_path = fac_prof_xml.draft_file.path if fac_prof_xml.draft_file is not None else fac_prof_xml.file.path
         tree = parse_xml_file(file_path)
         myroot = tree.getroot()
+        search_keywords = []
         for head in myroot.findall('Head'):
             for meta in head.findall('Meta'):
                 for attr, value in meta.items():
@@ -612,16 +588,13 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
             data = []
             keys = ' '.join(list(search_keywords))
             data.append({'keyword': keys, 'id': 1})
-            try:
-                return Response(data, status=status.HTTP_200_OK)
-            except Exception:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data='Something went wrong. Try again')
+            return Response(data, status=status.HTTP_200_OK)
 
         if action == 'put':
             keys = request.data.get('keyword', None)
 
-            if keys is None:
-                return Response({'msg': 'Keyword not found'}, status=status.HTTP_400_BAD_REQUEST)
+            if not isinstance(keys, str):
+                raise exceptions.ValidationError('Keyword not found')
 
             search_keywords = keys.split()
             keys = ' '.join(list(search_keywords))
@@ -630,22 +603,19 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
                     for attr, value in meta.items():
                         if attr == 'name' and value == 'keywords':
                             meta.set('content', keys)
-            try:
-                if not fac_prof_xml.draft_file:
-                    draft_file = create_file(
-                        parent_folder=fac_prof_xml.get_folder,
-                        file_name=f'{fac_prof_xml.file.file_name}.draft',
-                        override=False,
-                    )
-                    fac_prof_xml.draft_file = draft_file
-                    fac_prof_xml.save()
+            if not fac_prof_xml.draft_file:
+                draft_file = create_file(
+                    parent_folder=fac_prof_xml.get_folder,
+                    file_name=f'{fac_prof_xml.file.file_name}.draft',
+                    override=False,
+                )
+                fac_prof_xml.draft_file = draft_file
+                fac_prof_xml.save()
 
-                tree.write(fac_prof_xml.draft_file.path)
-                data = {}
-                data['keyword'] = keys
-                data['id'] = 1
-                return Response(data, status=status.HTTP_201_CREATED)
-            except Exception:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data='Something went wrong. Try again')
+            tree.write(fac_prof_xml.draft_file.path)
+            data = {}
+            data['keyword'] = keys
+            data['id'] = 1
+            return Response(data, status=status.HTTP_201_CREATED)
 
-        return Response({'msg': 'Action not supported'}, status=status.HTTP_400_BAD_REQUEST)
+        raise exceptions.ValidationError('Action not supported')

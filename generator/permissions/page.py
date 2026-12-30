@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import Permission
+from chakra_backend.api_errors import lookup, required_id
 from filemanager.models.folder import Folder
 
 
@@ -24,10 +25,7 @@ class XMLPagePermission(IsAuthenticated):
             parent_node_pk = request.data.get('parent_node_pk', None)
             if parent_node_pk is None:
                 return True
-            try:
-                folder = Folder.objects.get(pk=parent_node_pk)
-            except Folder.DoesNotExist:
-                return False
+            folder = lookup(Folder, required_id(parent_node_pk, 'parent_node_pk'))
 
             return folder.maintainers.filter(user=user, role=NODE_MAINTAINER).exists()
 

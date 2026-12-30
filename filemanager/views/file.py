@@ -4,13 +4,14 @@ import zipfile
 from pathlib import PurePosixPath
 
 from django.http import FileResponse, HttpResponse
-from rest_framework import mixins, status, viewsets
+from rest_framework import exceptions, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from chakra_auth.constants import JOSH_USER
+from chakra_backend.api_errors import lookup, required_id
 from chakra_backend.settings import PERSONAL_ROOT
 from filemanager.constants import STATIC_ARCHIVE_FILES, ZIP_MIME
 from filemanager.models import File, Folder, network_storage
@@ -131,14 +132,12 @@ class FileView(
 
     def create(self, request):
         data = request.data
-        try:
-            folder = Folder.objects.get(pk=int(data.get('folder')))
-            parent_folder = folder
-        except Folder.DoesNotExist:
-            return HttpResponse('parent folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+        parent_folder = lookup(Folder, required_id(data.get('folder'), 'folder'))
         self.check_object_permissions(self.request, parent_folder)
-        check_permission(self.request, self, HasFileUploadPermission, data, parent_folder)
         file_name = data.get('file_name')
+        if not isinstance(file_name, str) or not file_name.strip() or not data.get('upload'):
+            raise exceptions.ValidationError('file_name and upload are required.')
+        check_permission(self.request, self, HasFileUploadPermission, data, parent_folder)
         file_name = sanitize(file_name)
         path = os.path.join(parent_folder.get_path(), file_name)
         if not network_storage.exists(path):
@@ -151,34 +150,34 @@ class FileView(
             headers = self.get_success_headers(serializer.data)
             return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
         else:
-            return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('a file with same name already exists')
 
     @action(methods=['post'], detail=False, url_name='zip', url_path='zip')
     def zip(self, request):
         from filemanager.utils.temp_manager import chakra_temp_directory
 
         data = request.data
-        try:
-            folder = Folder.objects.get(pk=int(data.get('folder')))
-            parent_folder = folder
-        except Folder.DoesNotExist:
-            return HttpResponse('parent folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+        parent_folder = lookup(Folder, required_id(data.get('folder'), 'folder'))
         self.check_object_permissions(self.request, parent_folder)
+        if not data.get('upload'):
+            raise exceptions.ValidationError('upload is required.')
+        if not parent_folder.is_website_uploadable and not isinstance(data.get('file_name'), str):
+            raise exceptions.ValidationError('file_name is required.')
         check_permission(self.request, self, HasFileUploadPermission, data, parent_folder)
         if not has_mime_type(data, ZIP_MIME):
-            return HttpResponse('only Zip files allowed', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('only Zip files allowed')
         file = data.get('upload')
         file_path = file.temporary_file_path()
         with chakra_temp_directory() as directory_path:
             with zipfile.ZipFile(file_path, 'r') as zip_ref:
                 if not parent_folder.is_website_uploadable and not _zip_fits_static_folder(zip_ref):
-                    return HttpResponse('zip contains a file type not allowed here', status=status.HTTP_400_BAD_REQUEST)
+                    raise exceptions.ValidationError('zip contains a file type not allowed here')
                 contents = _get_safe_zip_top_level_entries(zip_ref)
                 safe_roots = set(contents)
                 for member in zip_ref.infolist():
                     path = _get_safe_zip_member_path(directory_path, member.filename)
                     if path is None:
-                        return HttpResponse('unsafe zip entry detected', status=status.HTTP_400_BAD_REQUEST)
+                        raise exceptions.ValidationError('unsafe zip entry detected')
 
                     normalized_parts = PurePosixPath(member.filename).parts
                     if not normalized_parts or normalized_parts[0] not in safe_roots:
@@ -201,16 +200,10 @@ class FileView(
     def copy(self, request, pk):
         destination_id = read_destination(request)
         if destination_id is None:
-            return HttpResponse(BAD_DESTINATION, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            file = File.objects.get(pk=pk)
-        except File.DoesNotExist:
-            return HttpResponse('file doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError(BAD_DESTINATION)
+        file = lookup(File, pk)
         self.check_object_permissions(self.request, file)
-        try:
-            folder = Folder.objects.get(pk=destination_id)
-        except Folder.DoesNotExist:
-            return HttpResponse('destination folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+        folder = lookup(Folder, destination_id)
         check_permission(self.request, self, HasFolderOwnerPermission, folder)
         check_permission(self.request, self, HasFileUploadPermission, file, folder)
         folder_path = folder.get_path()
@@ -223,22 +216,16 @@ class FileView(
             serializer = self.get_serializer(new_file)
             return Response(serializer.data, status=status.HTTP_200_OK)
         else:
-            return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('a file with same name already exists')
 
     @action(methods=['post'], detail=True, url_name='move_file', url_path='move_file')
     def move(self, request, pk):
         destination_id = read_destination(request)
         if destination_id is None:
-            return HttpResponse(BAD_DESTINATION, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            file = File.objects.get(pk=pk)
-        except File.DoesNotExist:
-            return HttpResponse('file doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError(BAD_DESTINATION)
+        file = lookup(File, pk)
         self.check_object_permissions(request, file)
-        try:
-            destination = Folder.objects.get(pk=destination_id)
-        except Folder.DoesNotExist:
-            return HttpResponse('destination folder doesnot found', status=status.HTTP_400_BAD_REQUEST)
+        destination = lookup(Folder, destination_id)
         check_permission(self.request, self, HasFileUploadPermission, file, destination)
         check_permission(self.request, self, HasFolderOwnerPermission, destination)
         folder_path = destination.get_path()
@@ -254,23 +241,20 @@ class FileView(
             serializer = self.get_serializer(file)
             return Response(serializer.data, status=status.HTTP_200_OK)
         else:
-            return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('a file with same name already exists')
 
     @action(methods=['post'], detail=True, url_name='rename_file', url_path='rename_file')
     def rename(self, request, pk):
         new_name = read_new_name(request)
         if new_name is None:
-            return HttpResponse(NO_NEW_NAME, status=status.HTTP_400_BAD_REQUEST)
-        try:
-            file = File.objects.get(pk=pk)
-        except File.DoesNotExist:
-            return HttpResponse('File doesnot found', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError(NO_NEW_NAME)
+        file = lookup(File, pk)
         self.check_object_permissions(request, file)
         new_name = sanitize(new_name)
         old_name = file.file_name
         if old_name and new_name and old_name != new_name:
             if not file.folder.is_website_uploadable and _suffix(new_name) != _suffix(old_name):
-                return HttpResponse('File type cannot be changed here', status=status.HTTP_400_BAD_REQUEST)
+                raise exceptions.ValidationError('File type cannot be changed here')
             folder_path = str(file.folder.get_path())
             updated_filename = new_name
             initial_destination = file.path
@@ -288,21 +272,18 @@ class FileView(
                 serializer = self.get_serializer(file)
                 return Response(serializer.data, status=status.HTTP_200_OK)
             else:
-                return HttpResponse('a file with same name already exists', status=status.HTTP_400_BAD_REQUEST)
+                raise exceptions.ValidationError('a file with same name already exists')
         else:
-            return HttpResponse('No Change in file name!', status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('No Change in file name!')
 
     @action(methods=['get'], detail=True, url_name='download', url_path='download')
     def download(self, request, pk):
-        try:
-            file = File.objects.get(pk=pk)
-        except File.DoesNotExist:
-            return HttpResponse('file not found', status=status.HTTP_400_BAD_REQUEST)
+        file = lookup(File, pk)
         self.check_object_permissions(request, file)
         try:
             handle = open(file.path, 'rb')
         except FileNotFoundError:
-            return HttpResponse('file is missing on the server', status=status.HTTP_404_NOT_FOUND)
+            raise exceptions.NotFound('file is missing on the server')
         # FileResponse sends the file in pieces and quotes the name, as the folder download does.
         return FileResponse(handle, as_attachment=True, filename=file.file_name)
 
@@ -315,14 +296,10 @@ class FileView(
 
     @action(methods=['post'], detail=True, url_name='update_content', url_path='update_content')
     def update_content(self, request, pk):
-        data = dict(request.data)
-        new_content = data.get('new_content', None)
-        if new_content is None:
-            return HttpResponse('No content', status=status.HTTP_400_BAD_REQUEST)
-        try:
-            file = File.objects.get(pk=pk)
-        except File.DoesNotExist:
-            return HttpResponse('File not found', status=status.HTTP_400_BAD_REQUEST)
+        new_content = request.data.get('new_content')
+        if not isinstance(new_content, str):
+            raise exceptions.ValidationError('No content')
+        file = lookup(File, pk)
         self.check_object_permissions(request, file)
         f = open(file.path, 'w')
         f.write(new_content)

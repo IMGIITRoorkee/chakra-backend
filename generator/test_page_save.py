@@ -88,6 +88,7 @@ class PageSaveTests(APITestCase):
                 format='json',
             )
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(response.json(), {'msg': 'Internal server error.', 'code': 'server_error'})
         self.assertFalse(XMLPage.objects.filter(title='new').exists())
         self.assertFalse(File.objects.filter(file_name='new.xml.draft').exists())

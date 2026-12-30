@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import Permission
+from chakra_backend.api_errors import required_id
 
 
 class FooterPermission(IsAuthenticated):
@@ -31,7 +32,10 @@ class FooterPermission(IsAuthenticated):
             if folder_id:
                 ct = ContentType.objects.get(model='folder')
                 return Permission.objects.filter(
-                    Q(user=user) & Q(content_type=ct) & Q(object_id=folder_id) & Q(role=NODE_MAINTAINER)
+                    Q(user=user)
+                    & Q(content_type=ct)
+                    & Q(object_id=required_id(folder_id, 'folder'))
+                    & Q(role=NODE_MAINTAINER)
                 ).exists()
             return False
 

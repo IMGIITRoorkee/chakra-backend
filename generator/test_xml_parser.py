@@ -226,7 +226,7 @@ class StoredPageTests(APITestCase):
         response = self.duplicate(page, 'index')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data, {'msg': 'Page with given name already exists'})
+        self.assertEqual(response.data, {'msg': 'Page with given name already exists', 'code': 'validation_error'})
         self.assertEqual(XMLPage.objects.filter(title='index').count(), 1)
 
     def test_copy_is_refused_when_its_file_name_is_taken(self):
@@ -238,7 +238,7 @@ class StoredPageTests(APITestCase):
         response = self.duplicate(page, 'index')
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.data, {'msg': 'file with same name already exists'})
+        self.assertEqual(response.data, {'msg': 'file with same name already exists', 'code': 'validation_error'})
         self.assertFalse(XMLPage.objects.filter(title='index').exists())
 
     def test_scheduled_publish_picks_notice_list_pages_only(self):
