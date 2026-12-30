@@ -12,12 +12,19 @@ from django.utils.translation import gettext_lazy as _
 from chakra_auth.models import Permission
 from chakra_backend.settings import BASE_PROTECTED_URL
 from filemanager.models.folder import Folder
-from filemanager.utils.upload_to import UploadTo
+from filemanager.utils.upload_to import upload_to
 
 network_storage = FileSystemStorage(
     location=settings.PERSONAL_ROOT,
     base_url=BASE_PROTECTED_URL,
 )
+
+
+def get_network_storage():
+    """
+    Give migrations a name to record, so they don't pick up this machine's PERSONAL_ROOT and base URL
+    """
+    return network_storage
 
 
 class File(Model):
@@ -29,7 +36,7 @@ class File(Model):
         max_length=500,
         default='undefined file',
     )
-    upload = models.FileField(upload_to=UploadTo('', ''), storage=network_storage, max_length=1000000)
+    upload = models.FileField(upload_to=upload_to, storage=get_network_storage, max_length=1000000)
     folder = models.ForeignKey(
         to=Folder,
         related_name='files',
