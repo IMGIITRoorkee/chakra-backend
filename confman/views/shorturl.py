@@ -5,6 +5,7 @@ from django.db.models import Q
 from django.template.loader import render_to_string
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,10 +17,10 @@ from chakra_backend.settings import CONFMAN_BASE_URL
 from confman.constants import *
 from confman.models import Shorturl
 from confman.models.subdomain import Subdomain
+from confman.permissions.shorturl import MaintainsShorturlTarget
 from confman.serializers import ShortUrlCreateOrUpdateSerializer, ShortUrlRetrieveSerializer
 from confman.signals.short_url import create_shorturl_configuration, is_valid_short_url
 from confman.utils import _send_mail
-from generator.permissions.page import IsNodeOrPageMaintainer
 from generator.permissions.publish import FacultyProfilePermission
 from generator.utils.get_faculty_details import get_faculty_details
 
@@ -37,15 +38,19 @@ class ShorturlViewSet(ModelViewSet):
         'default': [IsAuthenticated],
         'list': [IsConfAdmin],
         'retrieve': [IsConfAdmin],
-        'create': [IsNodeOrPageMaintainer],
-        'update': [IsNodeOrPageMaintainer],
-        'partial_update': [IsNodeOrPageMaintainer],
-        'destroy': [IsConfAdmin],
+        'create': [MaintainsShorturlTarget],
+        'update': [MaintainsShorturlTarget],
+        'partial_update': [MaintainsShorturlTarget],
+        # The editor offers delete to a page's maintainers; conf admins keep it too.
+        'destroy': [IsConfAdmin | MaintainsShorturlTarget],
     }
     recipients = ChakraUser.objects.filter(is_conf_admin=True)
 
     def get_queryset(self):
-        return Shorturl.objects.filter(approval_status=PENDING_STATUS)
+        # Only the list is of requests waiting for an answer: one short URL is found whatever its status.
+        if self.action == 'list':
+            return Shorturl.objects.filter(approval_status=PENDING_STATUS)
+        return Shorturl.objects.all()
 
     def get_recipients(self):
         recipients = self.recipients
@@ -106,8 +111,8 @@ class ShorturlViewSet(ModelViewSet):
     def partial_update(self, request, *args, **kwargs):
         try:
             shorturl_obj = Shorturl.objects.get(pk=kwargs['pk'])
-        except Shorturl.DoesNotExist:
-            raise ValidationError('Invalid primary key for Shorturl')
+        except (Shorturl.DoesNotExist, ValueError):
+            raise NotFound('Invalid primary key for Shorturl') from None
         shorturl = request.data.get('shorturl', None)
 
         if shorturl is None or shorturl == shorturl_obj.shorturl:

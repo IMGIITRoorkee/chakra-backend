@@ -1,8 +1,6 @@
 import os
-import shutil
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from lxml import etree as ET
 from rest_framework import status
@@ -11,15 +9,14 @@ from rest_framework.test import APITestCase
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
 from chakra_backend import settings as chakra_settings
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from generator.models import Template, XMLPage
 
 FACULTY_PROFILE_TEMPLATE_ID = 7  # the Faculty Profile template's id on production
-TEMPLATES_DIR = os.path.join(settings.PERSONAL_ROOT, 'faculty-template-test-templates')
 
 
-@patch.object(chakra_settings, 'TEMPLATES_PATH', TEMPLATES_DIR)  # Template.path reads this module
-class NewFacultyPageTests(APITestCase):
+class NewFacultyPageTests(TemporaryRootMixin, APITestCase):
     """A page made from the Faculty Profile template must get a FacultyProfile section.
 
     On production the template files went missing, and new faculty pages came out
@@ -27,7 +24,11 @@ class NewFacultyPageTests(APITestCase):
     """
 
     def setUp(self):
-        os.makedirs(TEMPLATES_DIR, exist_ok=True)
+        super().setUp()
+        templates_dir = os.path.join(self.personal_root, 'templates')
+        os.makedirs(templates_dir)
+        # Template.path reads this module
+        self.enterContext(patch.object(chakra_settings, 'TEMPLATES_PATH', templates_dir))
         departments = Folder.objects.create(folder_name='Departments', parent=Folder.objects.create(folder_name='XML'))
         dept = Folder.objects.create(folder_name='Mechanical and Industrial Engineering Department', parent=departments)
         self.faculty = Folder.objects.create(
@@ -41,13 +42,6 @@ class NewFacultyPageTests(APITestCase):
             object_id=dept.pk,
         )
         self.client.force_authenticate(user=user)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def create_page(self, title, template_id=FACULTY_PROFILE_TEMPLATE_ID):
         # the editor always sends template_id; '' means no template

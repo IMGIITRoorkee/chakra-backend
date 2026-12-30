@@ -10,7 +10,7 @@ All three need the same permission as editing the page. Others get 403.
 |---|---|
 | `GET /generator/xml_pages/<id>/versions/` | `count`, `next`, `previous` and `results`, newest first, 20 at a time (`?page=2`). Each has `id`, `time`, `action` (`Modified` or `Published`) and `user`, which is null if it isn't known |
 | `GET /generator/xml_pages/<id>/versions/<vid>/` | `json`, `body_id` and `max_id` of that version, as `GET /generator/xml_pages/<id>/` gives them |
-| `POST /generator/xml_pages/<id>/versions/<vid>/restore/` | Puts the version in the draft and answers like the request above. The published page stays the same until the draft is published |
+| `POST /generator/xml_pages/<id>/versions/<vid>/restore/` | Puts the version in the draft and answers like `GET /generator/xml_pages/<id>/`, with the `version` to send with the next save. The published page stays the same until the draft is published |
 
 A restore is a save, so it adds a version and an edit log entry, and can be undone.
 

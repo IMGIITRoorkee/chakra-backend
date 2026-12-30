@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import shutil
@@ -44,11 +45,33 @@ from generator.utils.get_faculty_details import get_faculty_details
 from generator.utils.head_component import get_head_component
 from generator.utils.images import copy_page_images, page_images, rewrite_image_references
 from generator.utils.page_history import keep_current, record_version
+from generator.utils.page_version import page_version, read_page
 from generator.utils.parse_xml import json_from_file, parse_xml_file
 from generator.utils.write_meta import get_breadcrumb_children, get_new_json
 from generator.utils.write_xml import json_to_xml, write_xml
 
 HINDI_VERSION_EXISTS = 'A Hindi version of this page already exists. Converting again will overwrite it.'
+
+
+def last_save(xml_page):
+    """Who last saved the page and when, from its edit log (publishing is not a save). Empty if none."""
+    entry = xml_page.page_logs.filter(action=MODIFIED).select_related('user').order_by('-time', '-id').first()
+    if entry is None:
+        return {}
+    return {'last_saved_by': entry.user.full_name or entry.user.username, 'last_saved_at': entry.time}
+
+
+def remove_file_quietly(path):
+    """Delete a file this request created, after the database row for it was rolled back."""
+    if path:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+
+
+PAGE_CHANGED = (
+    'This page was changed after you opened it, so your changes were not saved. '
+    'Reload the page to see the latest version, then make your changes again.'
+)
 
 
 def title_used_in_folder(title, folder_pk, except_pk=None):
@@ -113,20 +136,10 @@ class XMLPageViewset(
 
         # Prefer the draft file, then the published xml, else an empty json.
 
-        if xml_page_obj.draft_file:
-            xml_path = xml_page_obj.draft_file.path
-            json_data, id = json_from_file(xml_path)
-            return Response(
-                data={'json': json_data, 'body_id': json_data['children'][1]['id'], 'max_id': id},
-                status=status.HTTP_200_OK,
-            )
-        elif xml_page_obj.file:
-            xml_path = xml_page_obj.file.path
-            json_data, id = json_from_file(xml_path)
-            return Response(
-                data={'json': json_data, 'body_id': json_data['children'][1]['id'], 'max_id': id},
-                status=status.HTTP_200_OK,
-            )
+        # `version` is sent back with a save, which is refused if the page has changed since.
+        state = read_page(xml_page_obj)
+        if state is not None:
+            return Response(data=state, status=status.HTTP_200_OK)
         else:
             return Response({}, status=status.HTTP_200_OK)
 
@@ -197,21 +210,29 @@ class XMLPageViewset(
 
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
+    @contextlib.contextmanager
     def _draft_to_write(self, xml_page_obj):
         """Gives the page a draft if it has none. A draft it has is kept in the history first.
 
-        Gives that version, or None, to pass to `record_version` as `replaced`.
+        Use inside a transaction, around writing the draft. Gives the version that was kept, or None, to pass
+        to `record_version` as `replaced`.
         """
         if xml_page_obj.draft_file:
-            return keep_current(xml_page_obj, xml_page_obj.draft_file)
+            yield keep_current(xml_page_obj, xml_page_obj.draft_file)
+            return
         draft_file_name = f'{xml_page_obj.title}.xml.draft'
         if xml_page_obj.file:
             draft_file_name = f'{xml_page_obj.file.file_name}.draft'
-        xml_page_obj.draft_file = create_file(
-            parent_folder=xml_page_obj.get_folder, file_name=draft_file_name, override=False
-        )
-        xml_page_obj.save()
-        return None
+        draft_file = create_file(parent_folder=xml_page_obj.get_folder, file_name=draft_file_name, override=False)
+        new_draft = draft_file.path
+        try:
+            xml_page_obj.draft_file = draft_file
+            xml_page_obj.save()
+            yield None
+        except BaseException:
+            # The rollback drops the draft's row but not its file, which would block every later save.
+            remove_file_quietly(new_draft)
+            raise
 
     def update(self, request, pk):
         """
@@ -223,10 +244,12 @@ class XMLPageViewset(
                 This structure similar to as
                 mentioned in write_xml.py
 
-            }
+            },
+            "version": the `version` this page was retrieved or last saved with (optional)
         }
 
-        Save the XML for the Draft Page
+        Save the XML for the Draft Page. With a `version`, the save is refused with 409 if the
+        page has changed since: someone else, or another tab, saved it in between.
         """
 
         xml_page_obj = self._get_page(pk)
@@ -237,20 +260,28 @@ class XMLPageViewset(
         if not page_data:
             return Response({'msg': 'Missing parameter page_data'}, status=status.HTTP_400_BAD_REQUEST)
 
+        opened_version = request.data.get('version')
+
         try:
             with transaction.atomic():
-                replaced = self._draft_to_write(xml_page_obj)
-                write_xml(page_data, xml_page_obj.draft_file.path)
-                record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user, replaced=replaced)
+                # The row is locked so that two saves take turns, and the second sees the first's.
+                xml_page_obj = XMLPage.objects.select_for_update().get(pk=xml_page_obj.pk)
+                current = page_version(xml_page_obj)
+                if opened_version is not None and opened_version != current:
+                    return Response(
+                        {'msg': PAGE_CHANGED, 'version': current, **last_save(xml_page_obj)},
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                with self._draft_to_write(xml_page_obj) as replaced:
+                    write_xml(page_data, xml_page_obj.draft_file.path)
+                    record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user, replaced=replaced)
+                    # Answered from the file as just written, while the lock is still held.
+                    state = read_page(xml_page_obj)
         except Exception as e:
             return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
-
-        json_data, id = json_from_file(xml_page_obj.draft_file.path)
-        return Response(
-            data={'json': json_data, 'body_id': json_data['children'][1]['id'], 'max_id': id}, status=status.HTTP_200_OK
-        )
+        return Response(data=state, status=status.HTTP_200_OK)
 
     def destroy(self, request, pk):
         xml_page_obj = self._get_page(pk)
@@ -484,19 +515,18 @@ class XMLPageViewset(
     def restore_version(self, request, pk, version_pk):
         """Puts a version in the page's draft. The published page stays as it is until the draft is published."""
         version = self._get_version(request, pk, version_pk)
-        xmlpage = version.page
 
         with transaction.atomic():
-            replaced = self._draft_to_write(xmlpage)
-            with open(xmlpage.draft_file.path, 'wb') as draft:
-                draft.write(version.content)
-            record_version(xmlpage, xmlpage.draft_file, MODIFIED, request.user, separate=True, replaced=replaced)
-            EditLog.objects.create(user=request.user, page=xmlpage, action=MODIFIED)
+            # Takes turns with the saves, as in `update`.
+            xmlpage = XMLPage.objects.select_for_update().get(pk=version.page_id)
+            with self._draft_to_write(xmlpage) as replaced:
+                with open(xmlpage.draft_file.path, 'wb') as draft:
+                    draft.write(version.content)
+                record_version(xmlpage, xmlpage.draft_file, MODIFIED, request.user, separate=True, replaced=replaced)
+                EditLog.objects.create(user=request.user, page=xmlpage, action=MODIFIED)
+                state = read_page(xmlpage)
 
-        json_data, id = json_from_file(xmlpage.draft_file.path)
-        return Response(
-            data={'json': json_data, 'body_id': json_data['children'][1]['id'], 'max_id': id}, status=status.HTTP_200_OK
-        )
+        return Response(data=state, status=status.HTTP_200_OK)
 
     def _get_version(self, request, pk, version_pk):
         xmlpage = self._get_page(pk)
@@ -511,6 +541,15 @@ class XMLPageViewset(
         xml_page_obj = self._get_page(pk)
 
         self.check_object_permissions(request, xml_page_obj)
+        response = self._update_head(request, xml_page_obj.pk)
+        if response.status_code == status.HTTP_200_OK:
+            EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
+        return response
+
+    @transaction.atomic
+    def _update_head(self, request, pk):
+        # Reads the page, changes its head and writes it back: a save must not land in between.
+        xml_page_obj = XMLPage.objects.select_for_update().get(pk=pk)
 
         page_title = request.data.get('title', '')
         page_description = request.data.get('description', '')
@@ -560,13 +599,15 @@ class XMLPageViewset(
             TitleBox.getparent().replace(TitleBox, xml_titlebox)
 
         ET.indent(tree, space='    ')
-        with transaction.atomic():
-            replaced = self._draft_to_write(xml_page_obj)
+        # This method runs in one transaction (the decorator), so the lock taken above is held until here.
+        with self._draft_to_write(xml_page_obj) as replaced:
             tree.write(xml_page_obj.draft_file.path)
             record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user, replaced=replaced)
-        EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
-        json_file, id = json_from_file(xml_page_obj.draft_file.path)
-        return Response(data={'json': json_file, 'body_id': json_file['children'][1]['id']}, status=status.HTTP_200_OK)
+            state = read_page(xml_page_obj)
+        return Response(
+            data={'json': state['json'], 'body_id': state['body_id'], 'version': state['version']},
+            status=status.HTTP_200_OK,
+        )
 
     @action(detail=True, methods=['get'], url_path='eng', url_name='eng', permission_classes=[IsNodeOrPageMaintainer])
     def get_eng_json(self, request, pk):

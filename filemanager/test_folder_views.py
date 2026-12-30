@@ -4,29 +4,23 @@ import shutil
 import tempfile
 import zipfile
 
-from django.conf import settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.sanitize_filename import sanitize
 
 
-class FolderViewTestCase(APITestCase):
+class FolderViewTestCase(TemporaryRootMixin, APITestCase):
     """An XML root folder with a chakra admin logged in."""
 
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create(username='admin', email='admin@iitr.ac.in', is_chakra_admin=True)
         self.client.force_authenticate(user=self.user)
         self.root = Folder.objects.create(folder_name='XML', parent=None)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
 
 class FolderMoveTests(FolderViewTestCase):

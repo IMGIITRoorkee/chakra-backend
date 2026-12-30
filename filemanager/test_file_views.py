@@ -1,14 +1,13 @@
 import io
 import os
-import shutil
 import zipfile
 
-from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import File, Folder
 from filemanager.utils.file import create_file
 
@@ -21,22 +20,16 @@ def make_zip(members):
     return buffer.getvalue()
 
 
-class StaticFolderTestCase(APITestCase):
+class StaticFolderTestCase(TemporaryRootMixin, APITestCase):
     """A static folder and an ordinary folder, with a chakra admin logged in."""
 
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create(username='admin', email='admin@iitr.ac.in', is_chakra_admin=True)
         self.client.force_authenticate(user=self.user)
         root = Folder.objects.create(folder_name='HTML', parent=None)
         self.static = Folder.objects.create(folder_name='static', parent=root, is_website_uploadable=False)
         self.ordinary = Folder.objects.create(folder_name='site', parent=root)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def add(self, folder, name, body=b'a,b\n1,2\n'):
         file = create_file(folder, name)

@@ -1,10 +1,8 @@
 import os
-import shutil
 from datetime import timedelta
 from time import time
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 from rest_framework import status
@@ -12,6 +10,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import MODIFIED, NODE_MAINTAINER, PAGE_MAINTAINER, PUBLISHED
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import EditLog, PageVersion, XMLPage
@@ -20,8 +19,9 @@ from generator.utils.page_history import keep_current, record_version
 PAGE_XML = '<HTML><Head/><Body><BasicList><ListItem link="">{}</ListItem></BasicList></Body></HTML>'
 
 
-class PageVersionTests(APITestCase):
+class PageVersionTests(TemporaryRootMixin, APITestCase):
     def setUp(self):
+        super().setUp()
         self.folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='XML'))
         os.makedirs(os.path.join(self.folder.path, 'assets'), exist_ok=True)
         self.html_folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='HTML'))
@@ -34,11 +34,6 @@ class PageVersionTests(APITestCase):
         clock = patch('generator.utils.page_history.now', side_effect=lambda: self.time)
         clock.start()
         self.addCleanup(clock.stop)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            shutil.rmtree(self.folder.parent.path, ignore_errors=True)
-            shutil.rmtree(self.html_folder.parent.path, ignore_errors=True)
 
     def make_user(self, username, target, role):
         user = ChakraUser.objects.create_user(username=username, password='x')
@@ -113,7 +108,10 @@ class PageVersionTests(APITestCase):
 
         version = self.client.get(f'{self.url}versions/{self.versions()[0]["id"]}/')
 
-        self.assertEqual(version.data, self.client.get(self.url).data)
+        page = self.client.get(self.url).data
+        # `version` is what a save is checked against, so only the page has it.
+        del page['version']
+        self.assertEqual(version.data, page)
 
     def test_the_list_says_who_and_when_and_has_no_content(self):
         self.save('one')
@@ -263,6 +261,33 @@ class PageVersionTests(APITestCase):
         self.assertEqual(self.restore(self.versions()[-1]['id']).status_code, status.HTTP_200_OK)
 
         self.assertIn('published before', self.draft_text())
+
+    def test_a_restore_counts_as_a_change_for_a_page_opened_before_it(self):
+        self.save('one')
+        self.wait(minutes=10)
+        self.save('two')
+        opened = self.client.get(self.url).data
+
+        restored = self.restore(self.versions()[-1]['id']).data
+
+        body = {'page_data': opened['json'], 'version': opened['version']}
+        self.assertEqual(self.client.put(self.url, body, format='json').status_code, status.HTTP_409_CONFLICT)
+        self.assertIn('>one<', self.draft_text())
+        body = {'page_data': restored['json'], 'version': restored['version']}
+        self.assertEqual(self.client.put(self.url, body, format='json').status_code, status.HTTP_200_OK)
+
+    def test_a_failed_restore_leaves_no_draft_behind(self):
+        self.save('one')
+        self.publish()
+        version = self.versions()[-1]['id']
+
+        self.client.raise_request_exception = False
+        with patch('generator.views.xmlpage.record_version', side_effect=OSError('disk full')):
+            self.assertEqual(self.restore(version).status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        self.page.refresh_from_db()
+        self.assertIsNone(self.page.draft_file)
+        self.assertEqual(self.restore(version).status_code, status.HTTP_200_OK)
 
     def test_a_draft_from_before_the_history_is_kept_when_it_is_saved_over(self):
         self.page.draft_file = self.write_file('index.xml.draft', 'old draft')

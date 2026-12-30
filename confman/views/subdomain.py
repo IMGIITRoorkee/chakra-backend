@@ -1,4 +1,5 @@
 from django.apps import apps
+from django.db import transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
 from rest_framework import status
@@ -12,7 +13,7 @@ from chakra_backend.settings import CONFMAN_BASE_URL
 from confman.constants import *
 from confman.models import Subdomain
 from confman.serializers import SubdomainCreateOrUpdateSerializer, SubdomainRetrieveSerializer
-from confman.signals.subdomain import delete_configuration_util
+from confman.signals.subdomain import ConfigNotWritten, delete_configuration_util
 from confman.utils import _send_mail
 from filemanager.models.folder import Folder
 from filemanager.permissions.folder import HasFolderOwnerPermission
@@ -57,6 +58,13 @@ class SubdomainViewset(ModelViewSet):
             return SubdomainCreateOrUpdateSerializer
         return SubdomainRetrieveSerializer
 
+    def handle_exception(self, exc):
+        # Raised by a save of an approved subdomain, inside a transaction, so the row is as it was.
+        if isinstance(exc, ConfigNotWritten):
+            error = f'{exc} Nothing was changed.'
+            return Response({'error': error}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return super().handle_exception(exc)
+
     def generate_email_template(self, file, instance):
         message = render_to_string(
             f'email/subdomain/{file}.html', {'subdomain': instance, 'conf_url': f'{CONFMAN_BASE_URL}/subdomain'}
@@ -75,7 +83,8 @@ class SubdomainViewset(ModelViewSet):
     def perform_update(self, serializer):
         subdomainInstance = self.get_object()
         self.check_object_permissions(self.request, subdomainInstance.folder)
-        serializer.save()
+        with transaction.atomic():
+            serializer.save()
         recipients = list(self.get_recipients())
         subject = SUBDOMAIN_REQUEST_SUBJECT.format(folder_name=subdomainInstance.folder.folder_name)
         email_message = self.generate_email_template(file='request', instance=subdomainInstance)
@@ -86,7 +95,9 @@ class SubdomainViewset(ModelViewSet):
         # Approve request
         subdomainInstance = Subdomain.objects.get(pk=pk)
         subdomainInstance.approval_status = APPROVED_STATUS
-        subdomainInstance.save(update_fields=['approval_status'])
+        # Saving writes the config. If that fails the request stays as it was, and nobody is mailed.
+        with transaction.atomic():
+            subdomainInstance.save(update_fields=['approval_status'])
         if subdomainInstance.requesting_person:
             self.recipients |= ChakraUser.objects.filter(id=subdomainInstance.requesting_person.id)
         recipients = list(self.get_recipients())
@@ -127,14 +138,20 @@ class SubdomainViewset(ModelViewSet):
         qs = qs.filter(approval_status=APPROVED_STATUS)
         return qs
 
+    @staticmethod
+    def maintains(user, folder_or_page):
+        """Whether the user is a chakra admin or has a permission on this folder or page."""
+        # `maintainers` holds Permission rows, so it is asked by user, not searched for one.
+        return user.is_chakra_admin or folder_or_page.maintainers.filter(user=user).exists()
+
     @action(detail=True, methods=['get'], permission_classes=[IsAuthenticated])
     def get_folder_subdomains(self, request, pk=None):
         try:
             folder = Folder.objects.get(pk=pk)
         except Folder.DoesNotExist:
             return Response({'error': 'Folder does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
-        if not request.user.is_chakra_admin and request.user not in folder.maintainers:
-            return Response({'error': 'User requesting is not a maintainer'}, status=status.HTTP_400_BAD_REQUEST)
+        if not self.maintains(request.user, folder):
+            return Response({'error': 'User requesting is not a maintainer'}, status=status.HTTP_403_FORBIDDEN)
         return Response(
             {'subdomains': SubdomainRetrieveSerializer(self.fetch_folder_subdomains(folder), many=True).data}
         )
@@ -146,8 +163,8 @@ class SubdomainViewset(ModelViewSet):
         except XMLPage.DoesNotExist:
             return Response({'error': 'Page does not exist for this id'}, status=status.HTTP_404_NOT_FOUND)
 
-        if not request.user.is_chakra_admin and request.user not in xml_page.maintainers:
-            return Response({'error': 'Requesting user must be a maintainer'}, status=status.HTTP_400_BAD_REQUEST)
+        if not self.maintains(request.user, xml_page):
+            return Response({'error': 'Requesting user must be a maintainer'}, status=status.HTTP_403_FORBIDDEN)
         folder = xml_page.get_folder
         return Response(
             {'subdomains': SubdomainRetrieveSerializer(self.fetch_folder_subdomains(folder), many=True).data}
