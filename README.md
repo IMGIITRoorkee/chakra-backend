@@ -80,7 +80,7 @@ python3.12 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Settings come from environment variables. [`chakra_backend/stencil.env`](chakra_backend/stencil.env) lists them all, and the `env:` block of [`.github/workflows/backend-quality.yml`](.github/workflows/backend-quality.yml) has values that work for local development. Point `PERSONAL_ROOT` at an empty folder of its own, because tests clear it. Then:
+Settings come from environment variables. [`chakra_backend/stencil.env`](chakra_backend/stencil.env) lists them all, and the `env:` block of [`.github/workflows/backend-quality.yml`](.github/workflows/backend-quality.yml) has values that work for local development. Tests that write files use a temporary folder instead of `PERSONAL_ROOT`. Then:
 
 ```bash
 python manage.py migrate --noinput

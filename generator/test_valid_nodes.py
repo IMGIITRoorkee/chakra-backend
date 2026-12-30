@@ -1,30 +1,23 @@
-import os
-import shutil
-
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 
 
-class ValidNodesTests(APITestCase):
+class ValidNodesTests(TemporaryRootMixin, APITestCase):
     """The folders a node maintainer may add pages to, grouped by top-level node."""
 
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create_user(username='maintainer', password='x')
         self.client.force_authenticate(user=self.user)
         xml = Folder.objects.create(folder_name='XML')
         self.departments = Folder.objects.create(folder_name='Departments', parent=xml)
         self.centres = Folder.objects.create(folder_name='Centres', parent=xml)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                shutil.rmtree(os.path.join(settings.PERSONAL_ROOT, item), ignore_errors=True)
 
     def node(self, name, parent, maintained=True):
         folder = Folder.objects.create(folder_name=name, parent=parent)

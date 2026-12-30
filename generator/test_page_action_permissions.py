@@ -1,14 +1,13 @@
 import os
-import shutil
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import XMLPage
@@ -16,10 +15,11 @@ from generator.models import XMLPage
 PAGE_XML = '<Page><Head/><Body/></Page>'
 
 
-class PageActionPermissionTests(APITestCase):
+class PageActionPermissionTests(TemporaryRootMixin, APITestCase):
     """Actions on one page must be limited to that page's maintainers, like retrieve and update are."""
 
     def setUp(self):
+        super().setUp()
         xml = Folder.objects.create(folder_name='XML')
         self.folder = Folder.objects.create(
             folder_name='CSE', parent=Folder.objects.create(folder_name='Departments', parent=xml)
@@ -51,13 +51,6 @@ class PageActionPermissionTests(APITestCase):
             object_id=self.page.pk,
         )
         self.stranger = ChakraUser.objects.create_user(username='stranger', password='x')
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def write(self, file):
         with open(file.path, 'w') as handle:
