@@ -215,6 +215,35 @@ class PageVersionTests(APITestCase):
                 self.history(), [('Modified', 'five'), ('Published', 'four'), ('Published', 'published before')]
             )
 
+    def test_publishing_keeps_the_page_it_replaces_when_that_is_the_oldest_version(self):
+        with patch('generator.utils.page_history.MAX_PAGE_VERSIONS', 3):
+            self.save('one')
+            self.publish()
+            for text in ('two', 'three'):
+                self.wait(minutes=10)
+                self.save(text)
+            self.assertEqual(self.history(), [('Modified', 'three'), ('Modified', 'two'), ('Published', 'one')])
+
+            self.wait(minutes=10)
+            self.assertEqual(self.publish().status_code, status.HTTP_200_OK)
+
+            self.assertEqual(self.history(), [('Published', 'three'), ('Modified', 'three'), ('Published', 'one')])
+
+    def test_saving_keeps_the_draft_it_replaces_when_that_is_the_oldest_version(self):
+        with patch('generator.utils.page_history.MAX_PAGE_VERSIONS', 3):
+            for text in ('one', 'two', 'three'):
+                self.save(text)
+                self.wait(minutes=10)
+            # A task or a script can write a draft that is the same as an old version.
+            oldest = self.page.versions.last()
+            self.page.refresh_from_db()
+            with open(self.page.draft_file.path, 'wb') as draft:
+                draft.write(oldest.content)
+
+            self.save('four')
+
+            self.assertEqual(self.history(), [('Modified', 'four'), ('Modified', 'three'), ('Modified', 'one')])
+
     def test_publishing_again_without_a_draft_adds_nothing(self):
         self.save('new')
         self.publish()

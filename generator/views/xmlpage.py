@@ -198,10 +198,12 @@ class XMLPageViewset(
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def _draft_to_write(self, xml_page_obj):
-        """Gives the page a draft if it has none. A draft it has is kept in the history first."""
+        """Gives the page a draft if it has none. A draft it has is kept in the history first.
+
+        Gives that version, or None, to pass to `record_version` as `replaced`.
+        """
         if xml_page_obj.draft_file:
-            keep_current(xml_page_obj, xml_page_obj.draft_file)
-            return
+            return keep_current(xml_page_obj, xml_page_obj.draft_file)
         draft_file_name = f'{xml_page_obj.title}.xml.draft'
         if xml_page_obj.file:
             draft_file_name = f'{xml_page_obj.file.file_name}.draft'
@@ -209,6 +211,7 @@ class XMLPageViewset(
             parent_folder=xml_page_obj.get_folder, file_name=draft_file_name, override=False
         )
         xml_page_obj.save()
+        return None
 
     def update(self, request, pk):
         """
@@ -236,9 +239,9 @@ class XMLPageViewset(
 
         try:
             with transaction.atomic():
-                self._draft_to_write(xml_page_obj)
+                replaced = self._draft_to_write(xml_page_obj)
                 write_xml(page_data, xml_page_obj.draft_file.path)
-                record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user)
+                record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user, replaced=replaced)
         except Exception as e:
             return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -484,10 +487,10 @@ class XMLPageViewset(
         xmlpage = version.page
 
         with transaction.atomic():
-            self._draft_to_write(xmlpage)
+            replaced = self._draft_to_write(xmlpage)
             with open(xmlpage.draft_file.path, 'wb') as draft:
                 draft.write(version.content)
-            record_version(xmlpage, xmlpage.draft_file, MODIFIED, request.user, separate=True)
+            record_version(xmlpage, xmlpage.draft_file, MODIFIED, request.user, separate=True, replaced=replaced)
             EditLog.objects.create(user=request.user, page=xmlpage, action=MODIFIED)
 
         json_data, id = json_from_file(xmlpage.draft_file.path)
@@ -558,9 +561,9 @@ class XMLPageViewset(
 
         ET.indent(tree, space='    ')
         with transaction.atomic():
-            self._draft_to_write(xml_page_obj)
+            replaced = self._draft_to_write(xml_page_obj)
             tree.write(xml_page_obj.draft_file.path)
-            record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user)
+            record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user, replaced=replaced)
         EditLog.objects.create(user=request.user, page=xml_page_obj, action=MODIFIED)
         json_file, id = json_from_file(xml_page_obj.draft_file.path)
         return Response(data={'json': json_file, 'body_id': json_file['children'][1]['id']}, status=status.HTTP_200_OK)
@@ -700,8 +703,9 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
                         if attr == 'name' and value == 'keywords':
                             meta.set('content', keys)
             try:
+                replaced = None
                 if fac_prof_xml.draft_file:
-                    keep_current(fac_prof_xml, fac_prof_xml.draft_file)
+                    replaced = keep_current(fac_prof_xml, fac_prof_xml.draft_file)
                 else:
                     draft_file = create_file(
                         parent_folder=fac_prof_xml.get_folder,
@@ -712,7 +716,7 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
                     fac_prof_xml.save()
 
                 tree.write(fac_prof_xml.draft_file.path)
-                record_version(fac_prof_xml, fac_prof_xml.draft_file, MODIFIED)
+                record_version(fac_prof_xml, fac_prof_xml.draft_file, MODIFIED, replaced=replaced)
                 data = {}
                 data['keyword'] = keys
                 data['id'] = 1

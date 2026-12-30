@@ -142,6 +142,7 @@ class XMLPage(models.Model):
         # generator.utils.page_history imports this module, so it is resolved at call time.
         from generator.utils.page_history import keep_current, record_version
 
+        replaced = None
         try:
             if republish is True:
                 if self.file is None:
@@ -154,7 +155,7 @@ class XMLPage(models.Model):
 
                 if self.file is not None:
                     xml_file = self.file
-                    keep_current(self, xml_file, PUBLISHED)
+                    replaced = keep_current(self, xml_file, PUBLISHED)
                     shutil.copy(self.draft_file.path, self.file.path)
                 else:
                     xml_file = create_file(
@@ -184,7 +185,7 @@ class XMLPage(models.Model):
 
         if republish is False:
             self.file = xml_file
-            record_version(self, xml_file, PUBLISHED, user)
+            record_version(self, xml_file, PUBLISHED, user, replaced=replaced)
             if self.draft_file:
                 self.draft_file.delete()
             self.draft_file = None

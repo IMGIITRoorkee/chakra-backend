@@ -20,5 +20,6 @@ A restore is a save, so it adds a version and an edit log entry, and can be undo
 - A run of saves by one user within 5 minutes (`QUICK_SAVES_MINUTES`) keeps its first and its last save. The first one stays so that a mistake saved right after a long edit doesn't replace that edit.
 - A save that changes nothing, or publishing again without a draft, adds nothing.
 - Before a draft or a published file is replaced or discarded, its content is added if the history doesn't have it. This covers pages from before there was a history, and drafts written by the Hindi conversion or a script. The time is when the file was last written, and `user` is null. It counts as just added, so a full history doesn't drop it for being old.
+- If the history already has it, the save or publish that replaces it doesn't remove that version to make room, even if it's the oldest. The next oldest goes instead.
 
 Versions hold the page's XML and not its images. If an image was deleted, restoring an old version doesn't bring it back.
