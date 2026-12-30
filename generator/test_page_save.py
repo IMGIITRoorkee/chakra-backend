@@ -1,4 +1,5 @@
 import os
+import shutil
 from unittest.mock import patch
 
 from django.contrib.contenttypes.models import ContentType
@@ -96,10 +97,11 @@ TWO_ITEMS_XML = (
 )
 
 
-class PageSaveCase(APITestCase):
+class PageSaveCase(TemporaryRootMixin, APITestCase):
     """A published page with two list items, and two node maintainers of its folder."""
 
     def setUp(self):
+        super().setUp()
         self.folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='XML'))
         os.makedirs(self.folder.path, exist_ok=True)
         published = create_file(parent_folder=self.folder, file_name='index.xml')
@@ -111,10 +113,6 @@ class PageSaveCase(APITestCase):
         self.b = self.maintainer('b')
         # A failure is asserted on the response, not raised into the test.
         self.client.raise_request_exception = False
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            shutil.rmtree(self.folder.parent.path, ignore_errors=True)
 
     def maintainer(self, name):
         user = ChakraUser.objects.create_user(username=name, password='x')

@@ -122,7 +122,8 @@ def create_subdomain_configuration(sender, instance, created, **kwargs):
 
     try:
         homepage = instance.homepage.page.file.file_name if not is_josh(folder) else None
-    except:
+    except AttributeError:
+        # No home page is set, or it has never been published.
         homepage = 'index.html'
 
     configuration += t.substitute(

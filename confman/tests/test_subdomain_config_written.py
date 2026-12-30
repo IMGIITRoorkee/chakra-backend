@@ -1,6 +1,7 @@
 import os
 from unittest import mock
 
+from django.db import DatabaseError
 from django.test import TestCase
 
 from chakra_auth.models import ChakraUser
@@ -103,6 +104,28 @@ class SubdomainConfigWrittenTests(TestCase):
 
         with open(self.conf('cse')) as handle:
             self.assertIn("index 'Home Page.html';", handle.read())
+
+    def test_an_unpublished_home_page_falls_back_to_index(self, send_mail, _template):
+        self.use(SUBDOMAIN_TEMPLATE=config_defaults.SUBDOMAIN_TEMPLATE)
+        page = XMLPage.objects.create(title='Home', draft_file=create_file(self.folder, 'Home.xml.draft'))
+
+        self.assertEqual(self.approve(self.pending(homepage=page)).status_code, 200)
+
+        with open(self.conf('cse')) as handle:
+            self.assertIn("index 'index.html';", handle.read())
+
+    def test_a_database_error_does_not_swap_the_home_page_for_index(self, send_mail, _template):
+        self.use(SUBDOMAIN_TEMPLATE=config_defaults.SUBDOMAIN_TEMPLATE)
+        page = XMLPage.objects.create(title='Home', draft_file=create_file(self.folder, 'Home.xml.draft'))
+        subdomain = self.pending(homepage=page)
+
+        with mock.patch.object(XMLPage, 'page', new_callable=mock.PropertyMock, side_effect=DatabaseError('lost')):
+            with self.assertRaises(DatabaseError):
+                self.approve(subdomain)
+
+        subdomain.refresh_from_db()
+        self.assertEqual(subdomain.approval_status, PENDING_STATUS)
+        self.assertFalse(os.path.exists(self.conf('cse')))
 
     def test_an_approval_that_cannot_read_the_template_is_reported(self, send_mail, _template):
         self.use(SUBDOMAIN_TEMPLATE=os.path.join(self.subdomain_dir, 'missing_template.txt'))

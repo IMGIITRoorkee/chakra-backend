@@ -3,7 +3,9 @@ import os
 import shutil
 import tempfile
 import zipfile
+from unittest.mock import patch
 
+from django.db import DatabaseError
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -108,16 +110,31 @@ class FolderBadInputTests(FolderViewTestCase):
                 self.assertTrue(os.path.isdir(self.folder.path))
 
 
-class FolderCreateNodeTests(FolderViewTestCase):
-    """The create_node action in filemanager.views.folder.FolderViewSet."""
+class NodeTestCase(FolderViewTestCase):
+    """A CSE node in the XML, HTML and Hindi trees."""
 
     def setUp(self):
         super().setUp()
         self.node = Folder.objects.create(folder_name='CSE', parent=self.root)
         html_root = Folder.objects.create(folder_name='HTML', parent=None)
-        Folder.objects.create(folder_name='CSE', parent=html_root)
+        self.html_node = Folder.objects.create(folder_name='CSE', parent=html_root)
         hindi_root = Folder.objects.create(folder_name='Hindi', parent=self.root)
-        Folder.objects.create(folder_name='CSE', parent=hindi_root)
+        self.hindi_node = Folder.objects.create(folder_name='CSE', parent=hindi_root)
+
+    def assert_refused(self, response, message):
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.json(), {'msg': message})
+
+    def assert_fails_and_is_logged(self, request, error, message):
+        with self.assertLogs('filemanager.views.folder', level='ERROR') as logs:
+            response = request()
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(response.json(), {'msg': message})
+        self.assertIs(logs.records[0].exc_info[1], error)
+
+
+class FolderCreateNodeTests(NodeTestCase):
+    """The create_node action in filemanager.views.folder.FolderViewSet."""
 
     def create_node(self, folder_name):
         return self.client.post(
@@ -155,6 +172,69 @@ class FolderCreateNodeTests(FolderViewTestCase):
             self.assert_created_inside_the_node(os.path.join(outside, 'evil'))
         finally:
             shutil.rmtree(outside, ignore_errors=True)
+
+    def test_a_missing_hindi_folder_is_refused(self):
+        self.hindi_node.delete()
+        self.assert_refused(self.create_node('Faculty'), "Hindi Folder with given id doesn't exist")
+
+    def test_a_name_taken_in_the_hindi_tree_is_refused(self):
+        taken = Folder.objects.create(folder_name='Faculty', parent=self.hindi_node)
+        self.assert_refused(self.create_node('Faculty'), 'Folder with name already exist')
+
+        # The row alone is enough, even when its directory is gone.
+        Folder.objects.filter(parent__in=(self.node, self.html_node)).delete()
+        for node in (self.node, self.html_node, self.hindi_node):
+            shutil.rmtree(os.path.join(node.path, 'Faculty'), ignore_errors=True)
+        self.assertTrue(Folder.objects.filter(pk=taken.pk).exists())
+        self.assert_refused(self.create_node('Faculty'), 'Folder with name already exist')
+
+    def test_a_real_failure_is_logged_and_answers_500(self):
+        for target, error, message in (
+            ('get_html_folder_from_xml_folder', PermissionError('denied'), 'Could not get the HTML folder'),
+            ('get_folder_from_path', DatabaseError('connection lost'), 'Could not get the Hindi folder'),
+            ('Folder.objects.create', OSError('disk full'), 'Error in creating node'),
+        ):
+            with self.subTest(target=target), patch(f'filemanager.views.folder.{target}', side_effect=error):
+                self.assert_fails_and_is_logged(lambda: self.create_node('Faculty'), error, message)
+
+    def test_assets_folders_that_cannot_be_made_are_a_logged_500(self):
+        error = OSError('disk full')
+        real_mkdir = os.mkdir
+
+        def mkdir(path, *args, **kwargs):
+            if os.path.basename(path) == 'assets':
+                raise error
+            real_mkdir(path, *args, **kwargs)
+
+        with patch('os.mkdir', mkdir):
+            self.assert_fails_and_is_logged(
+                lambda: self.create_node('Faculty'), error, 'Node created, but not its assets folders'
+            )
+        self.assertEqual(Folder.objects.filter(folder_name='Faculty').count(), 3)
+
+
+class FolderCreateStaticTests(NodeTestCase):
+    """The create_static action in filemanager.views.folder.FolderViewSet."""
+
+    def create_static(self):
+        return self.client.get(f'/filemanager/folder/{self.node.pk}/create_static/')
+
+    def test_create_static_makes_the_folder_in_the_html_tree(self):
+        self.assertEqual(self.create_static().status_code, status.HTTP_201_CREATED)
+        self.assertFalse(Folder.objects.get(folder_name='static', parent=self.html_node).is_website_uploadable)
+
+    def test_a_static_folder_whose_directory_is_gone_is_refused(self):
+        static = Folder.objects.create(folder_name='static', parent=self.html_node)
+        shutil.rmtree(static.path)
+        self.assert_refused(self.create_static(), 'Static Folder already exists')
+
+    def test_a_real_failure_is_logged_and_answers_500(self):
+        for target, error, message in (
+            ('get_html_folder_from_xml_folder', PermissionError('denied'), 'Could not get the HTML folder'),
+            ('Folder.objects.create', OSError('disk full'), 'Error in creating static folder'),
+        ):
+            with self.subTest(target=target), patch(f'filemanager.views.folder.{target}', side_effect=error):
+                self.assert_fails_and_is_logged(self.create_static, error, message)
 
 
 class FolderDownloadTests(FolderViewTestCase):
