@@ -21,6 +21,8 @@ from django.urls import include, path
 
 from chakra_backend.views import health_check, readiness_check
 
+handler404 = 'chakra_backend.api_errors.route_not_found'
+
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('chakra_auth/', include('chakra_auth.urls')),

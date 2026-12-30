@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib.auth import login, logout
-from rest_framework import permissions, status
+from rest_framework import exceptions, permissions, status
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView, Response
 
@@ -32,7 +32,7 @@ class LoginAPIView(APIView):
         if request.user.is_authenticated:
             return Response({'user': request.user.username}, status=status.HTTP_200_OK)
         if settings.OAUTH_LOGIN_STATE_REQUIRED and not request.headers.get(LOGIN_STATE_HEADER):
-            return Response({'msg': 'Login state is missing', 'user': None}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Login state is missing')
         code = request.GET.get('code')
         user, msg = exchange_code(code)
         if user is not None:
@@ -41,7 +41,7 @@ class LoginAPIView(APIView):
             return Response({'user': ChakraUserSerializer(user_).data, 'msg': msg}, status=status.HTTP_202_ACCEPTED)
 
         else:
-            return Response({'msg': msg, 'user': None}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Login failed. Please try again.')
 
 
 class LogoutAPIView(APIView):

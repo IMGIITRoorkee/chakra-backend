@@ -18,7 +18,7 @@ ACTIONS = [
     ('get', 'eng/'),
     ('post', 'convert_hindi/'),
 ]
-NOT_FOUND = {'msg': 'XMLPage does not exist', 'error': 'XMLPage does not exist'}
+NOT_FOUND = {'msg': 'XMLPage does not exist', 'code': 'not_found'}
 
 
 class PageLookupTests(APITestCase):

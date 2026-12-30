@@ -70,9 +70,10 @@ class FolderBadInputTests(FolderViewTestCase):
     def post(self, action, data=None, pk=None, **kwargs):
         return self.client.post(f'/filemanager/folder/{pk or self.folder.pk}/{action}/', data or {}, **kwargs)
 
-    def assert_refused(self, response, message):
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(response.content.decode(), message)
+    def assert_refused(self, response, message, expected=400):
+        self.assertEqual(response.status_code, expected)
+        code = 'not_found' if expected == 404 else 'validation_error'
+        self.assertEqual(response.json(), {'msg': message, 'code': code})
         self.folder.refresh_from_db()
         self.assertEqual((self.folder.folder_name, self.folder.parent), ('CSE', self.root))
         self.assertEqual(Folder.objects.count(), 2)
@@ -93,7 +94,7 @@ class FolderBadInputTests(FolderViewTestCase):
     def test_copy_and_move_refuse_a_destination_that_does_not_exist(self):
         for action in ('copy_folder', 'move_folder'):
             with self.subTest(action=action):
-                self.assert_refused(self.post(action, {'destination': 999999}), 'destination folder doesnot found')
+                self.assert_refused(self.post(action, {'destination': 999999}), 'Folder does not exist', 404)
 
     def test_rename_needs_a_new_name(self):
         for data in ({}, {'new_name': ''}, {'new_name': '   '}):
@@ -102,7 +103,7 @@ class FolderBadInputTests(FolderViewTestCase):
 
     def test_rename_of_a_folder_that_does_not_exist_is_refused(self):
         response = self.post('rename_folder', {'new_name': 'ECE'}, pk=999999)
-        self.assert_refused(response, 'Folder doesnot found')
+        self.assert_refused(response, 'Folder does not exist', 404)
 
     def test_rename_takes_the_whole_name_from_a_form_and_from_json(self):
         for new_name, kwargs in (('ECE', {}), ('Mech', {'format': 'json'})):

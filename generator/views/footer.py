@@ -1,12 +1,13 @@
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import Permission
+from chakra_backend.api_errors import lookup, required_id
 from filemanager.models import Folder
 from generator.constants import DEFAULT_FOOTER_RESPONSE
 from generator.models import Footer
@@ -54,13 +55,7 @@ class FooterViewSet(ModelViewSet):
         """
         Get a specific footer config by ID.
         """
-        if pk is None:
-            return Response({'error': 'Footer ID not given'}, status=status.HTTP_400_BAD_REQUEST)
-
-        try:
-            footer = Footer.objects.get(id=pk)
-        except Footer.DoesNotExist:
-            return Response({'error': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        footer = lookup(Footer, pk)
 
         self.check_object_permissions(request, footer)
         return Response(FooterSerializer(footer).data, status=status.HTTP_200_OK)
@@ -71,21 +66,11 @@ class FooterViewSet(ModelViewSet):
         """
         folder_id = request.data.get('folder')
 
-        if not folder_id:
-            return Response({'error': 'Folder ID is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-        # Check if folder exists
-        try:
-            folder = Folder.objects.get(id=folder_id)
-        except Folder.DoesNotExist:
-            return Response({'error': 'Folder does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        folder = lookup(Folder, required_id(folder_id, 'folder_id'))
 
         # Check if footer config already exists for this folder
         if Footer.objects.filter(folder=folder).exists():
-            return Response(
-                {'error': 'Footer config already exists for this folder. Use PUT to update.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise exceptions.ValidationError('Footer config already exists for this folder. Use PUT to update.')
 
         serializer = FooterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -97,10 +82,7 @@ class FooterViewSet(ModelViewSet):
         """
         Update an existing footer config.
         """
-        try:
-            footer = Footer.objects.get(id=pk)
-        except Footer.DoesNotExist:
-            return Response({'error': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        footer = lookup(Footer, pk)
 
         self.check_object_permissions(request, footer)
 
@@ -114,10 +96,7 @@ class FooterViewSet(ModelViewSet):
         """
         Delete a footer config (reverts folder to default footer).
         """
-        try:
-            footer = Footer.objects.get(id=pk)
-        except Footer.DoesNotExist:
-            return Response({'error': 'Footer config does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        footer = lookup(Footer, pk)
 
         self.check_object_permissions(request, footer)
         footer.delete()
@@ -132,10 +111,7 @@ class FooterViewSet(ModelViewSet):
         Get footer config for a specific folder (walking up hierarchy).
         GET /generator/footer/by-folder/{folder_id}/
         """
-        if not folder_id:
-            return Response({'error': 'Folder ID is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-        config = Footer.get_footer_config_by_folder(folder_id)
+        config = Footer.get_footer_config_by_folder(required_id(folder_id, 'folder_id'))
 
         if config:
             config['is_custom'] = True
@@ -149,10 +125,7 @@ class FooterViewSet(ModelViewSet):
         Get footer config for a specific XML page (walking up folder hierarchy).
         GET /generator/footer/by-page/{page_id}/
         """
-        if not page_id:
-            return Response({'error': 'Page ID is required'}, status=status.HTTP_400_BAD_REQUEST)
-
-        config = Footer.get_footer_config(page_id)
+        config = Footer.get_footer_config(required_id(page_id, 'page_id'))
 
         if config:
             config['is_custom'] = True

@@ -74,3 +74,16 @@ class FacultyShorturlValidationTests(TestCase):
                 self.assertEqual(response.status_code, 400)
                 shorturl.refresh_from_db()
                 self.assertEqual((shorturl.shorturl, shorturl.approval_status), ('cse-profile', APPROVED_STATUS))
+
+    def test_missing_fields_and_unknown_actions(self, *_mocks):
+        for action in ('post', 'put', 'delete', 'other'):
+            with self.subTest(action=action):
+                response = self.request(action)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['code'], 'validation_error')
+
+    def test_get_and_delete_missing_shorturl(self, *_mocks):
+        self.assertEqual(self.request('get').status_code, 200)
+        response = self.request('delete', id=999999)
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()['code'], 'not_found')

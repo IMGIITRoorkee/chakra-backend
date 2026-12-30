@@ -2,7 +2,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import Exists, OuterRef, Q, Value
 from django.db.models.functions import Concat
 from django.db.models.lookups import StartsWith
-from rest_framework import status, viewsets
+from rest_framework import exceptions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -11,6 +11,7 @@ from chakra_auth.constants import JOSH_USER, NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
 from chakra_auth.permissions import IsChakraAdmin
 from chakra_auth.serializers import PermissionSerializer
+from chakra_backend.api_errors import lookup, required_id
 from filemanager.models import Folder
 from filemanager.serializers import RootFolderSerializer
 from generator.constants import JOSH_USER_FOLDER, XML_FOLDER
@@ -54,9 +55,8 @@ class UserPermissionsViewset(viewsets.ViewSet):
         role = request.GET.get('role', '')
         pk = request.GET.get('pk', None)
         if role not in [NODE_MAINTAINER, JOSH_USER, PAGE_MAINTAINER]:
-            return Response({'error': 'Invalid role'}, status=status.HTTP_400_BAD_REQUEST)
-        if pk is None:
-            return Response({'error': 'Invalid pk'}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Invalid role')
+        pk = required_id(pk, 'pk')
 
         if role == PAGE_MAINTAINER:
             ct_page = ContentType.objects.get_for_model(XMLPage)
@@ -66,18 +66,12 @@ class UserPermissionsViewset(viewsets.ViewSet):
                 role=PAGE_MAINTAINER,
             )
             # Also send Node maintainers permissions for that page
-            try:
-                xml_page_obj = XMLPage.objects.get(pk=pk)
-            except XMLPage.DoesNotExist:
-                return Response({'msg': f'XMLPage with id {pk} does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            xml_page_obj = lookup(XMLPage, pk)
             permissions = permissions.union(xml_page_obj.get_node_maintainers_permissions)
 
         else:
             # For Josh Users and Node Maintainers
-            try:
-                folder_obj = Folder.objects.get(pk=pk)
-            except Folder.DoesNotExist:
-                return Response({'msg': f'Folder with id {pk} does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            folder_obj = lookup(Folder, pk)
 
             permissions = folder_obj.maintainers.filter(role=role)
 
@@ -99,25 +93,23 @@ class UserPermissionsViewset(viewsets.ViewSet):
         role = request.data.get('role', '')
         pk = request.data.get('pk', [])
         if role not in [NODE_MAINTAINER, JOSH_USER, PAGE_MAINTAINER]:
-            return Response({'error': 'Invalid role'}, status=status.HTTP_400_BAD_REQUEST)
-        if not pk:
-            return Response({'error': 'Empty pk'}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('Invalid role')
+        if not isinstance(pk, list) or not pk or not isinstance(users_pk, list) or not users_pk:
+            raise exceptions.ValidationError('pk and users_pk must be non-empty lists.')
+        pk = [required_id(value, 'pk') for value in pk]
         chakra_users = []
         for _pk in users_pk:
-            try:
-                chakra_user_obj = ChakraUser.objects.get(pk=_pk)
-            except ChakraUser.DoesNotExist:
-                return Response({'msg': f'ChakraUser with id {_pk} does not exist'}, status=status.HTTP_404_NOT_FOUND)
+            chakra_user_obj = lookup(ChakraUser, required_id(_pk, 'user_id'))
             chakra_users.append(chakra_user_obj)
 
         if role == PAGE_MAINTAINER:
             if len(XMLPage.objects.filter(id__in=pk)) != len(pk):
-                return Response({'msg': f'XMLPage for an id {pk} does not exist'}, status=status.HTTP_404_NOT_FOUND)
+                raise exceptions.NotFound(f'XMLPage for an id {pk} does not exist')
             ct = ContentType.objects.get_for_model(XMLPage)
         else:
             # For Josh Users and Node Maintainers
             if len(Folder.objects.filter(id__in=pk)) != len(pk):
-                return Response({'msg': f'Folder with an id {pk} does not exist'}, status=status.HTTP_404_NOT_FOUND)
+                raise exceptions.NotFound(f'Folder with an id {pk} does not exist')
             ct = ContentType.objects.get_for_model(Folder)
 
         for entity_pk in pk:
@@ -137,12 +129,9 @@ class UserPermissionsViewset(viewsets.ViewSet):
         """
         Delete user permissions
         """
-        try:
-            permission = Permission.objects.get(pk=pk)
-            permission.delete()
-            return Response({'msg': 'Permissions deleted successfully'}, status=status.HTTP_200_OK)
-        except Permission.DoesNotExist:
-            return Response('Permission object does not exist', status=status.HTTP_404_NOT_FOUND)
+        permission = lookup(Permission, pk)
+        permission.delete()
+        return Response({'msg': 'Permissions deleted successfully'}, status=status.HTTP_200_OK)
 
     @action(methods=['get'], detail=True)
     def get_pages(self, request, pk):
@@ -155,10 +144,7 @@ class UserPermissionsViewset(viewsets.ViewSet):
         }
         """
 
-        try:
-            parent_node = Folder.objects.get(pk=pk)
-        except Folder.DoesNotExist:
-            return Response({'msg': 'Parent node does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        parent_node = lookup(Folder, pk)
         xml_pages = XMLPage.objects.exclude(file=None).filter(file__folder=parent_node)
         xml_pages |= XMLPage.objects.exclude(draft_file=None).filter(draft_file__folder=parent_node)
         xml_pages = xml_pages.distinct()
@@ -227,12 +213,9 @@ class UserPermissionsViewset(viewsets.ViewSet):
 
         parent_node_pk = request.query_params.get('parent_node_pk', None)
         if parent_node_pk is None:
-            return Response({'msg': 'parent_node_pk is required'}, status=status.HTTP_400_BAD_REQUEST)
+            raise exceptions.ValidationError('parent_node_pk is required')
 
-        try:
-            parent_node = Folder.objects.get(pk=parent_node_pk)
-        except Folder.DoesNotExist:
-            return Response({'msg': 'Parent node does not exist'}, status=status.HTTP_404_NOT_FOUND)
+        parent_node = lookup(Folder, required_id(parent_node_pk, 'parent_node_pk'))
 
         nodes = Folder.objects.filter(parent=parent_node)
         serializer = RootFolderSerializer(nodes, many=True)

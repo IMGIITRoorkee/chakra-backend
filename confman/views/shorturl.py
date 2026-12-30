@@ -3,7 +3,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.template.loader import render_to_string
-from rest_framework import status
+from rest_framework import exceptions, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -13,6 +13,7 @@ from rest_framework.viewsets import ModelViewSet
 
 from chakra_auth.permissions.is_conf_admin import IsConfAdmin
 from chakra_auth.throttles import LimitBeforePermissionMixin
+from chakra_backend.api_errors import lookup, required_id
 from chakra_backend.settings import CONFMAN_BASE_URL
 from confman.constants import *
 from confman.models import Shorturl
@@ -87,9 +88,6 @@ class ShorturlViewSet(ModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
         data = serializer.validated_data
         obj = data.get('content_object')
         self.check_object_permissions(self.request, obj)
@@ -132,7 +130,7 @@ class ShorturlViewSet(ModelViewSet):
     @action(detail=True, methods=['get'], permission_classes=[IsConfAdmin])
     def approve(self, request, pk=None):
         # Approve request
-        shortUrlInstance = Shorturl.objects.get(pk=pk)
+        shortUrlInstance = lookup(Shorturl, pk)
         shortUrlInstance.approval_status = APPROVED_STATUS
         shortUrlInstance.save(update_fields=['approval_status'])
         if shortUrlInstance.requesting_person:
@@ -145,8 +143,9 @@ class ShorturlViewSet(ModelViewSet):
 
     @action(detail=True, methods=['get', 'post'], permission_classes=[IsConfAdmin])
     def reject(self, request, pk=None):
-        # Reject request
-        shortUrlInstance = Shorturl.objects.get(pk=pk)
+        if not request.data.get('rejection_reason'):
+            raise exceptions.ValidationError('rejection_reason is required.')
+        shortUrlInstance = lookup(Shorturl, pk)
         was_approved = shortUrlInstance.approval_status == APPROVED_STATUS
         shortUrlInstance.approval_status = DECLINED_STATUS
         shortUrlInstance.rejection_reason = request.data['rejection_reason']
@@ -193,32 +192,26 @@ class ShortURLFacultyProfile(LimitBeforePermissionMixin, APIView):
     def post(self, request):
         emp_id = request.data.get('employee_id', None)
         dept = request.data.get('dept', None)
-        (fac_prof_xml, _, error, response) = get_faculty_details(dept=dept, emp_id=emp_id, exclude_draft=True)
-        if error:
-            return response
+        fac_prof_xml, _ = get_faculty_details(dept=dept, emp_id=emp_id, exclude_draft=True)
         shorturls = fac_prof_xml.shorturl.all()
         action = request.data.get('action', None)
 
         if action == 'get':
-            try:
-                shorturls = fac_prof_xml.shorturl.all()
-                serializer = ShortUrlRetrieveSerializer(shorturls, many=True)
-                return Response(serializer.data, status=status.HTTP_200_OK)
-            except Exception:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data='Something went wrong. Try again')
+            serializer = ShortUrlRetrieveSerializer(shorturls, many=True)
+            return Response(serializer.data, status=status.HTTP_200_OK)
 
         if action == 'post':
             short = request.data.get('short', None)
             if short is None:
-                return Response({'msg': 'shorturl not provided'}, status=status.HTTP_400_BAD_REQUEST)
+                raise exceptions.ValidationError('shorturl not provided')
             if not is_valid_short_url(short):
-                return Response(INVALID_SHORTURL_RESPONSE, status=status.HTTP_400_BAD_REQUEST)
+                raise exceptions.ValidationError(INVALID_SHORTURL_RESPONSE)
             subdomains = Subdomain.objects.filter(
                 Q(folder__folder_name=dept) | Q(shortname=IITR_SHORTNAME)
             ).values_list('id', flat=True)
             qs_subdomains = set(subdomains)
 
-            try:
+            with transaction.atomic():
                 shorturl = Shorturl.objects.create(
                     shorturl=short,
                     url_type=FACULTY_SHORT_URL,
@@ -234,20 +227,14 @@ class ShortURLFacultyProfile(LimitBeforePermissionMixin, APIView):
                 _send_mail.delay(subject=subject, template=email_message, recipients=recipients)
                 return Response(ShortUrlRetrieveSerializer(shorturl).data, status=status.HTTP_201_CREATED)
 
-            except Exception as e:
-                return Response(status=status.HTTP_400_BAD_REQUEST, data=e.args)
-
         if action == 'put':
             pk = request.data.get('id', None)
-            try:
-                shorturl_obj = Shorturl.objects.get(pk=pk)
-            except Shorturl.DoesNotExist:
-                raise ValidationError('Invalid primary key for Shorturl')
+            shorturl_obj = lookup(Shorturl, required_id(pk, 'id'))
 
             shorturl = request.data.get('short', None)
             prev_approval_status = shorturl_obj.approval_status
             if not is_valid_short_url(shorturl):
-                return Response(INVALID_SHORTURL_RESPONSE, status=status.HTTP_400_BAD_REQUEST)
+                raise exceptions.ValidationError(INVALID_SHORTURL_RESPONSE)
             try:
                 shorturl_obj.approval_status = PENDING_STATUS
                 shorturl_obj.shorturl = shorturl
@@ -265,17 +252,9 @@ class ShortURLFacultyProfile(LimitBeforePermissionMixin, APIView):
 
         if action == 'delete':
             pk = request.data.get('id', None)
-            type(pk)
-            try:
-                shorturl_obj = Shorturl.objects.get(pk=pk)
-            except Shorturl.DoesNotExist:
-                raise ValidationError('Invalid primary key for Shorturl')
+            shorturl_obj = lookup(Shorturl, required_id(pk, 'id'))
 
-            try:
-                shorturl_obj.delete()
-            except Exception:
-                return Response({'msg': 'Deletion failed'}, status=status.HTTP_400_BAD_REQUEST)
-
+            shorturl_obj.delete()
             return Response({'msg': 'Deleted successfully'}, status=status.HTTP_200_OK)
 
-        return Response({'msg': 'Action not supported'}, status=status.HTTP_400_BAD_REQUEST)
+        raise exceptions.ValidationError('Action not supported')

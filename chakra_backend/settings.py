@@ -159,6 +159,7 @@ USE_TZ = True
 
 
 REST_FRAMEWORK = {
+    'EXCEPTION_HANDLER': 'chakra_backend.api_errors.api_exception_handler',
     'DEFAULT_AUTHENTICATION_CLASSES': ['rest_framework.authentication.SessionAuthentication'],
     # Fallback for views whose permission_classes_by_action does not map the action.
     'DEFAULT_PERMISSION_CLASSES': ['rest_framework.permissions.IsAuthenticated'],

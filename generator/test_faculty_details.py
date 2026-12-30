@@ -3,6 +3,7 @@ import shutil
 from unittest.mock import patch
 
 from django.conf import settings
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.test import APITestCase
 
 from filemanager.models import Folder
@@ -54,16 +55,13 @@ class FacultyDepartmentLookupTests(FacultyLookupTestCase):
     def test_exact_case_folder_wins_over_a_case_variant(self):
         exact = self.faculty_page(self.faculty_folder('Centre for Sustainable Energy'), '800176')
 
-        page, _, error, _ = get_faculty_details(dept='Centre for Sustainable Energy', emp_id='800176')
+        page, _ = get_faculty_details(dept='Centre for Sustainable Energy', emp_id='800176')
 
-        self.assertFalse(error)
         self.assertEqual(page, exact)
 
     def test_unknown_department_is_still_rejected(self):
-        _, _, error, response = get_faculty_details(dept='Centre for Nowhere', emp_id='800176')
-
-        self.assertTrue(error)
-        self.assertEqual(response.data, 'Incorrect dept name')
+        with self.assertRaisesMessage(NotFound, 'Department does not exist'):
+            get_faculty_details(dept='Centre for Nowhere', emp_id='800176')
 
 
 @patch('generator.permissions.publish.FACULTY_PROFILE_TOKEN', TOKEN)
@@ -76,23 +74,20 @@ class FacultyEmployeeLookupTests(FacultyLookupTestCase):
         super().setUp()
         self.faculty = self.faculty_folder(self.DEPT)
 
-    def assert_no_profile(self, result):
-        page, _, error, response = result
-        self.assertIsNone(page)
-        self.assertTrue(error)
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.data, 'Faculty Profile does not exist')
+    def assert_no_profile(self, **kwargs):
+        with self.assertRaisesMessage(NotFound, 'Faculty Profile does not exist'):
+            get_faculty_details(**kwargs)
 
     def test_shorter_id_does_not_match_a_longer_draft(self):
         self.faculty_page(self.faculty, '12345', draft=True)
 
-        self.assert_no_profile(get_faculty_details(dept=self.DEPT, emp_id='1234'))
+        self.assert_no_profile(dept=self.DEPT, emp_id='1234')
 
     def test_shorter_id_does_not_match_a_longer_published_page(self):
         self.faculty_page(self.faculty, '12345')
 
-        self.assert_no_profile(get_faculty_details(dept=self.DEPT, emp_id='1234'))
-        self.assert_no_profile(get_faculty_details(dept=self.DEPT, emp_id='1234', exclude_draft=True))
+        self.assert_no_profile(dept=self.DEPT, emp_id='1234')
+        self.assert_no_profile(dept=self.DEPT, emp_id='1234', exclude_draft=True)
 
     def test_each_id_finds_its_own_draft_when_one_contains_the_other(self):
         short = self.faculty_page(self.faculty, '1234', draft=True)
@@ -111,9 +106,8 @@ class FacultyEmployeeLookupTests(FacultyLookupTestCase):
     def test_published_page_without_a_draft_is_found_and_marked_for_republish(self):
         page = self.faculty_page(self.faculty, '1234')
 
-        found, republish, error, _ = get_faculty_details(dept=self.DEPT, emp_id='1234')
+        found, republish = get_faculty_details(dept=self.DEPT, emp_id='1234')
 
-        self.assertFalse(error)
         self.assertEqual(found, page)
         self.assertTrue(republish)
 
@@ -125,14 +119,15 @@ class FacultyEmployeeLookupTests(FacultyLookupTestCase):
     def test_department_without_a_faculty_folder_is_rejected(self):
         Folder.objects.create(folder_name='Centre for Nanotechnology', parent=self.centres)
 
-        self.assert_no_profile(get_faculty_details(dept='Centre for Nanotechnology', emp_id='1234'))
+        self.assert_no_profile(dept='Centre for Nanotechnology', emp_id='1234')
 
     def test_empty_id_is_rejected(self):
         self.faculty_page(self.faculty, '12345', draft=True)
 
         for emp_id in (None, '', '   '):
             with self.subTest(emp_id=emp_id):
-                self.assert_no_profile(get_faculty_details(dept=self.DEPT, emp_id=emp_id))
+                with self.assertRaises(ValidationError):
+                    get_faculty_details(dept=self.DEPT, emp_id=emp_id)
 
     def test_keywords_endpoint_rejects_a_partial_id(self):
         self.faculty_page(self.faculty, '12345', draft=True)
@@ -141,8 +136,8 @@ class FacultyEmployeeLookupTests(FacultyLookupTestCase):
             '/generator/keywords/', {'token': TOKEN, 'dept': self.DEPT, 'employee_id': '1234', 'action': 'get'}
         )
 
-        self.assertEqual(response.status_code, 400, response.data)
-        self.assertEqual(response.data, 'Faculty Profile does not exist')
+        self.assertEqual(response.status_code, 404, response.data)
+        self.assertEqual(response.data, {'msg': 'Faculty Profile does not exist', 'code': 'not_found'})
 
     def test_publish_endpoint_rejects_a_missing_employee_id(self):
         self.faculty_page(self.faculty, '12345', draft=True)
@@ -150,3 +145,23 @@ class FacultyEmployeeLookupTests(FacultyLookupTestCase):
         response = self.client.post('/generator/publish_faculty_profile/', {'token': TOKEN, 'dept': self.DEPT})
 
         self.assertEqual(response.status_code, 400, response.data)
+
+    def test_keywords_errors_and_successful_edit(self):
+        self.faculty_page(self.faculty, '12345')
+        url = '/generator/keywords/'
+        data = {'token': TOKEN, 'dept': self.DEPT, 'employee_id': '12345'}
+        for action in ('bad-action', 'put'):
+            response = self.client.post(url, {**data, 'action': action})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()['code'], 'validation_error')
+        response = self.client.post(url, {**data, 'action': 'put', 'keyword': 'quantum  physics'})
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json(), {'keyword': 'quantum physics', 'id': 1})
+
+    def test_publish_does_not_expose_internal_details(self):
+        self.faculty_page(self.faculty, '12345')
+        data = {'token': TOKEN, 'dept': self.DEPT, 'employee_id': '12345'}
+        with patch.object(XMLPage, 'publish', return_value=(False, 'private path')):
+            response = self.client.post('/generator/publish_faculty_profile/', data)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {'msg': 'Faculty profile publishing failed.', 'code': 'validation_error'})

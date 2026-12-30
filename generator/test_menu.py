@@ -59,7 +59,8 @@ class MenuUpdateTests(APITestCase):
     def assert_rejected(self, tabs, message):
         response = self.put(tabs)
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn(message, str(response.data['menu'][0]))
+        self.assertEqual(response.data['code'], 'validation_error')
+        self.assertIn(message, response.data['msg'])
         self.assertEqual(self.saved(), self.initial)
 
     def test_rename_a_tab_keeps_its_sub_menu(self):
