@@ -44,6 +44,8 @@ from generator.utils.parse_xml import json_from_file, parse_xml_file
 from generator.utils.write_meta import get_breadcrumb_children, get_new_json
 from generator.utils.write_xml import json_to_xml, write_xml
 
+HINDI_VERSION_EXISTS = 'A Hindi version of this page already exists. Converting again will overwrite it.'
+
 
 def title_used_in_folder(title, folder_pk, except_pk=None):
     """Whether a page in the folder already has this title or its file names.
@@ -546,8 +548,17 @@ class XMLPageViewset(
                 | Q(file__folder=hindi_folder, file__file_name=draft_name.removesuffix('.draft'))
             ).first()
 
+            if cache.get(str(pk)):
+                task = AsyncResult(cache.get(str(pk)))
+                data = task.result or task.state
+                if data == 'PENDING':
+                    return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
+
             if xml_page_hindi_obj is None:
                 xml_page_hindi_obj = XMLPage.objects.create(title=f'{xmlpage.title}')
+            elif str(request.data.get('force_overwrite')).lower() != 'true':
+                return Response({'msg': HINDI_VERSION_EXISTS}, status=status.HTTP_409_CONFLICT)
+
             if not xml_page_hindi_obj.draft_file:
                 draft_file = create_file(parent_folder=hindi_folder, file_name=draft_name, override=False)
                 xml_page_hindi_obj.draft_file = draft_file
@@ -564,12 +575,6 @@ class XMLPageViewset(
                     destination = os.path.join(xml_hindi_node_images, image)
                     if os.path.isfile(source):
                         shutil.copyfile(source, destination)
-
-            if cache.get(str(pk)):
-                task = AsyncResult(cache.get(str(pk)))
-                data = task.result or task.state
-                if data == 'PENDING':
-                    return Response({'error': 'Page Conversion is already in Progress'}, status=status.HTTP_200_OK)
 
             task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
             cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)

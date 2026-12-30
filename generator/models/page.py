@@ -88,7 +88,7 @@ class XMLPage(models.Model):
         if self.file:
             page_path = self.file.relative_path
             page_path = page_path.replace('.xml', '.html')
-            page_path = page_path.strip('XML')
+            page_path = page_path.removeprefix('XML')
             link = f'{IITR_BASE_WEBSITE}{page_path}'
         else:
             link = 'None (publish page to view link)'

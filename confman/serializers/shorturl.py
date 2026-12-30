@@ -16,9 +16,11 @@ XMLPage = apps.get_model('generator', 'XMLPage')
 class ShortUrlRetrieveSerializer(ModelSerializer):
     user_name = serializers.CharField(source='requesting_person.full_name', read_only=True, default=None)
     user_email = serializers.EmailField(source='requesting_person.email', read_only=True, default=None)
-    object_id = serializers.IntegerField()  # shouldn't it be an XMLPage
-    url_type = serializers.CharField()
-    subdomains = SubdomainRetrieveSerializer(many=True)
+    # PATCH goes through this serializer: only a conf admin's approve and decline set the status,
+    # and what a short URL points at is changed with PUT, which checks the new target.
+    object_id = serializers.IntegerField(read_only=True)
+    url_type = serializers.CharField(read_only=True)
+    subdomains = SubdomainRetrieveSerializer(many=True, read_only=True)
     url = serializers.SerializerMethodField()
     all_urls = serializers.SerializerMethodField()
     site_link = serializers.SerializerMethodField()
@@ -39,6 +41,7 @@ class ShortUrlRetrieveSerializer(ModelSerializer):
             'rejection_reason',
             'all_urls',
         ]
+        read_only_fields = ['approval_status']
 
     def get_url(self, obj):
         return obj.url

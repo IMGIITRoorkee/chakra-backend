@@ -38,4 +38,4 @@ class RootFolderSerializer(serializers.ModelSerializer):
 
     # this is done for get_all_folders view in permission.py
     def get_path(self, obj):
-        return obj.relative_path.strip('XML/')
+        return obj.relative_path.removeprefix('XML/')
