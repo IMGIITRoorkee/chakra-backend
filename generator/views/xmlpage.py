@@ -597,7 +597,6 @@ class XMLPageViewset(
                 | Q(file__folder=hindi_folder, file__file_name=draft_name.removesuffix('.draft'))
             ).first()
             if xml_page_hindi_obj is None:
-                # Before #105 a Hindi page was named after the title. Skip those another English file owns.
                 owned = {name.removesuffix('.draft') for name in os.listdir(xmlpage.get_folder.path)}
                 legacy = [
                     page
