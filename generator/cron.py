@@ -1,13 +1,13 @@
+import logging
 import os
 import subprocess
-
-from rest_framework import status
-from rest_framework.response import Response
 
 from chakra_backend.settings import BASE_DIR
 from generator.models import XMLPage
 from generator.utils.parse_xml import parse_xml_file
 from generator.utils.transpiler import generate_html, get_html_path_from_xml_path
+
+logger = logging.getLogger(__name__)
 
 
 def my_scheduled_job():
@@ -25,14 +25,14 @@ def notice_list_publish_cron():
         if xml_page_obj.file is None:
             continue
 
-        tree = parse_xml_file(xml_page_obj.file.path)
-        root = tree.getroot()
+        try:
+            tree = parse_xml_file(xml_page_obj.file.path)
+            root = tree.getroot()
 
-        if root.find('.//NoticeList') is not None:
-            html_path = get_html_path_from_xml_path(
-                xml_page_obj.file.path,
-            )
-            try:
+            if root.find('.//NoticeList') is not None:
+                html_path = get_html_path_from_xml_path(
+                    xml_page_obj.file.path,
+                )
                 generate_html(xml_page_obj.file.path, html_path, False)
-            except Exception as e:
-                return Response({'msg': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            logger.exception('Could not regenerate page %s (%s)', xml_page_obj.pk, xml_page_obj.file.path)
