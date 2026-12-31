@@ -54,9 +54,11 @@ def _client():
 
 def add(xml_page, *, index=INDEX_NAME) -> None:
     search_keywords = ' '.join(set(get_xml_keywords(xml_page.file.path).split()))
+    html = xml_page.page.file if xml_page.page else None
+    link = f'{settings.IITR_BASE_WEBSITE}{html.relative_path.removeprefix("HTML")}' if html else xml_page.link
     doc = {
         'search_keywords': search_keywords,
-        'page_link': xml_page.link,
+        'page_link': link,
         'title': xml_page.title,
         'description': get_description(xml_page),
     }
