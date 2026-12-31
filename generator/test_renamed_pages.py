@@ -94,6 +94,18 @@ class RenamedPageTests(TemporaryRootMixin, APITestCase):
         self.assertEqual(self.hindi_pages(), [hindi])
         self.assertEqual(hindi.draft_file.file_name, 'about.xml.draft')
 
+    def test_a_hindi_page_named_after_the_title_before_105_is_reused(self):
+        self.rename(self.page, 'About us')
+        legacy = XMLPage.objects.create(
+            title='About us', draft_file=self.file(self.hindi_folder, 'About us.xml.draft', 'legacy')
+        )
+
+        self.convert(expected=status.HTTP_409_CONFLICT)
+        self.convert(overwrite=True)
+
+        self.assertEqual(self.hindi_pages(), [legacy])
+        self.assertEqual(self.queue.call_args.args[1], legacy.draft_file.path)
+
     def test_a_published_hindi_page_gets_a_draft_next_to_it(self):
         hindi = self.published('about', folder=self.hindi_folder)
         self.rename(self.page, 'About us')
