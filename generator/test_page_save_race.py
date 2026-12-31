@@ -1,15 +1,14 @@
 import os
-import shutil
 import threading
 from unittest import skipUnless
 from unittest.mock import patch
 
-from django.conf import settings
 from django.db import connection, connections
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import XMLPage
@@ -20,10 +19,11 @@ PAGE_XML = '<HTML><Head/><Body><BasicList><ListItem link="">Syllabus</ListItem><
 
 
 @skipUnless(connection.features.has_select_for_update, 'needs a database that locks rows')
-class PageSaveRaceTests(TransactionTestCase):
+class PageSaveRaceTests(TemporaryRootMixin, TransactionTestCase):
     """Two saves that arrive together take turns, so the later one sees what the earlier one wrote."""
 
     def setUp(self):
+        super().setUp()
         self.folder = Folder.objects.create(folder_name='CSE', parent=Folder.objects.create(folder_name='XML'))
         os.makedirs(self.folder.path, exist_ok=True)
         published = create_file(parent_folder=self.folder, file_name='index.xml')
@@ -31,10 +31,6 @@ class PageSaveRaceTests(TransactionTestCase):
             handle.write(PAGE_XML)
         self.page = XMLPage.objects.create(title='index', file=published)
         self.user = ChakraUser.objects.create_user(username='admin', password='x', is_chakra_admin=True)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            shutil.rmtree(self.folder.parent.path, ignore_errors=True)
 
     def client_for_a_thread(self):
         client = APIClient()
