@@ -1,10 +1,9 @@
-import mimetypes
 import os
 import shutil
 import zipfile
 from pathlib import PurePosixPath
 
-from django.http import HttpResponse
+from django.http import FileResponse, HttpResponse
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -300,12 +299,12 @@ class FileView(
         except File.DoesNotExist:
             return HttpResponse('file not found', status=status.HTTP_400_BAD_REQUEST)
         self.check_object_permissions(request, file)
-        filepath = file.path
-        path = open(filepath, 'rb')
-        mime_type, _ = mimetypes.guess_type(filepath)
-        response = HttpResponse(path, content_type=mime_type)
-        response['Content-Disposition'] = 'attachment; filename=%s' % file.file_name
-        return response
+        try:
+            handle = open(file.path, 'rb')
+        except FileNotFoundError:
+            return HttpResponse('file is missing on the server', status=status.HTTP_404_NOT_FOUND)
+        # FileResponse sends the file in pieces and quotes the name, as the folder download does.
+        return FileResponse(handle, as_attachment=True, filename=file.file_name)
 
     @action(methods=['get'], detail=False, url_name='get_root_files', url_path='get_root_files')
     def get_root_files(self, request):

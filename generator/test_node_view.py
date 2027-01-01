@@ -1,6 +1,3 @@
-import os
-import shutil
-
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db import connection
@@ -10,6 +7,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import Page, XMLPage
@@ -17,8 +15,9 @@ from generator.models import Page, XMLPage
 EXTRA_PAGES = 5
 
 
-class NodeViewTests(APITestCase):
+class NodeViewTests(TemporaryRootMixin, APITestCase):
     def setUp(self):
+        super().setUp()
         self.admin = ChakraUser.objects.create_user(username='admin', password='x', is_chakra_admin=True)
         self.maintainer = ChakraUser.objects.create_user(username='maintainer', password='x')
         self.page_maintainer = ChakraUser.objects.create_user(username='page_maintainer', password='x')
@@ -50,13 +49,6 @@ class NodeViewTests(APITestCase):
             content_type=ContentType.objects.get_for_model(XMLPage),
             object_id=self.edited.pk,
         )
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def add_page(self, name, published, draft):
         file = create_file(parent_folder=self.node, file_name=f'{name}.xml') if published else None

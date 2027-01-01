@@ -1,14 +1,13 @@
 import io
 import os
-import shutil
 import zipfile
 
-from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import File, Folder
 from filemanager.utils.file import create_file
 
@@ -21,22 +20,16 @@ def make_zip(members):
     return buffer.getvalue()
 
 
-class StaticFolderTestCase(APITestCase):
+class StaticFolderTestCase(TemporaryRootMixin, APITestCase):
     """A static folder and an ordinary folder, with a chakra admin logged in."""
 
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create(username='admin', email='admin@iitr.ac.in', is_chakra_admin=True)
         self.client.force_authenticate(user=self.user)
         root = Folder.objects.create(folder_name='HTML', parent=None)
         self.static = Folder.objects.create(folder_name='static', parent=root, is_website_uploadable=False)
         self.ordinary = Folder.objects.create(folder_name='site', parent=root)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(path):
-                    shutil.rmtree(path, ignore_errors=True)
 
     def add(self, folder, name, body=b'a,b\n1,2\n'):
         file = create_file(folder, name)
@@ -171,3 +164,43 @@ class ZipUploadTests(StaticFolderTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(os.listdir(os.path.join(self.ordinary.path, 'site')), ['index.html'])
         self.assertTrue(Folder.objects.get(folder_name='site', parent=self.ordinary).is_website_uploadable)
+
+
+class FileDownloadTests(StaticFolderTestCase):
+    """The download action in filemanager.views.file.FileViewSet."""
+
+    def download(self, file):
+        return self.client.get(f'/filemanager/files/{file.pk}/download/')
+
+    def assert_saved_as(self, name, header):
+        response = self.download(self.add(self.ordinary, name, body=b'%PDF-1.4 notice'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response['Content-Disposition'], header)
+        self.assertEqual(b''.join(response.streaming_content), b'%PDF-1.4 notice')
+
+    def test_download_quotes_a_filename_holding_spaces(self):
+        self.assert_saved_as('annual report.pdf', 'attachment; filename="annual report.pdf"')
+
+    def test_download_quotes_a_filename_holding_a_comma(self):
+        self.assert_saved_as('report, final.pdf', 'attachment; filename="report, final.pdf"')
+
+    def test_download_keeps_a_filename_that_is_not_ascii(self):
+        self.assert_saved_as(
+            'सूचना.pdf', "attachment; filename*=utf-8''%E0%A4%B8%E0%A5%82%E0%A4%9A%E0%A4%A8%E0%A4%BE.pdf"
+        )
+
+    def test_download_is_streamed_with_the_type_of_the_file(self):
+        response = self.download(self.add(self.ordinary, 'notice.pdf', body=b'%PDF-1.4'))
+
+        self.assertTrue(response.streaming)
+        self.assertEqual(response['Content-Type'], 'application/pdf')
+        self.assertEqual(response['Content-Length'], '8')
+
+    def test_download_of_a_file_missing_on_disk_is_not_found(self):
+        file = self.add(self.ordinary, 'notice.pdf')
+        os.remove(file.path)
+
+        response = self.download(file)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

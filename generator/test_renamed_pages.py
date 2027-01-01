@@ -1,14 +1,13 @@
 import os
-import shutil
 from unittest.mock import Mock, patch
 
-from django.conf import settings
 from django.core.cache import cache
 from django.test import override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import XMLPage
@@ -22,10 +21,11 @@ def page_xml(name):
 
 
 @override_settings(CACHES=LOCMEM)
-class RenamedPageTests(APITestCase):
+class RenamedPageTests(TemporaryRootMixin, APITestCase):
     """A page keeps its file when its title changes, so its Hindi page is found by file name."""
 
     def setUp(self):
+        super().setUp()
         cache.clear()
         xml = Folder.objects.create(folder_name='XML')
         self.folder = Folder.objects.create(folder_name='ECE', parent=xml)
@@ -45,10 +45,6 @@ class RenamedPageTests(APITestCase):
 
     def tearDown(self):
         cache.clear()
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
 
     def translate(self, _page_data, path, _pk):
         """Stands in for the translation task, which writes the draft."""
@@ -97,6 +93,18 @@ class RenamedPageTests(APITestCase):
 
         self.assertEqual(self.hindi_pages(), [hindi])
         self.assertEqual(hindi.draft_file.file_name, 'about.xml.draft')
+
+    def test_a_hindi_page_named_after_the_title_before_105_is_reused(self):
+        self.rename(self.page, 'About us')
+        legacy = XMLPage.objects.create(
+            title='About us', draft_file=self.file(self.hindi_folder, 'About us.xml.draft', 'legacy')
+        )
+
+        self.convert(expected=status.HTTP_409_CONFLICT)
+        self.convert(overwrite=True)
+
+        self.assertEqual(self.hindi_pages(), [legacy])
+        self.assertEqual(self.queue.call_args.args[1], legacy.draft_file.path)
 
     def test_a_published_hindi_page_gets_a_draft_next_to_it(self):
         hindi = self.published('about', folder=self.hindi_folder)
