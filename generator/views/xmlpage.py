@@ -627,7 +627,11 @@ class XMLPageViewset(
             xml_path = f'{eng_folder_name}/{title}.xml.draft'
         else:
             # Hindi pages used to be named after the title, which a renamed English page doesn't share with its file.
-            matches = [page for page in XMLPage.objects.filter(title=title) if page.get_folder.path == eng_folder_name]
+            matches = [
+                page
+                for page in XMLPage.objects.filter(title=title).exclude(file=None, draft_file=None)
+                if page.get_folder.path == eng_folder_name
+            ]
             if len(matches) != 1:
                 return Response({'msg': 'The English page was not found'}, status=status.HTTP_404_NOT_FOUND)
             xml_path = (matches[0].file or matches[0].draft_file).path
@@ -658,6 +662,17 @@ class XMLPageViewset(
                 Q(draft_file__folder=hindi_folder, draft_file__file_name=draft_name)
                 | Q(file__folder=hindi_folder, file__file_name=draft_name.removesuffix('.draft'))
             ).first()
+            if xml_page_hindi_obj is None:
+                owned = {name.removesuffix('.draft') for name in os.listdir(xmlpage.get_folder.path)}
+                legacy = [
+                    page
+                    for page in XMLPage.objects.filter(
+                        Q(draft_file__folder=hindi_folder) | Q(file__folder=hindi_folder), title=xmlpage.title
+                    )
+                    if (page.file or page.draft_file).file_name.removesuffix('.draft') not in owned
+                ]
+                if len(legacy) == 1:
+                    xml_page_hindi_obj = legacy[0]
 
             if cache.get(str(pk)):
                 task = AsyncResult(cache.get(str(pk)))
