@@ -63,6 +63,11 @@ class PageImagesTestMixin(TemporaryRootMixin):
         with open(path, 'wb') as handle:
             handle.write(data)
 
+    @staticmethod
+    def read(path):
+        with open(path, 'rb') as handle:
+            return handle.read()
+
 
 class PageImagesHelperTests(PageImagesTestMixin, APITestCase):
     def test_lists_own_and_referenced_images_only(self):
@@ -132,14 +137,84 @@ class HindiCopyReferencedImageTests(PageImagesTestMixin, APITestCase):
 
         self.assertEqual(sorted(os.listdir(self.hindi_assets)), sorted([self.own, self.old]))
 
-
-class PublishReferencedImageTests(PageImagesTestMixin, APITestCase):
     @patch('generator.models.page.generate_html')
     @patch.object(XMLPage, '_queue_search_indexing')
-    def test_publish_copies_images_saved_under_an_older_pk(self, _index, _generate):
-        ok, msg = self.page.publish(republish=True)
-
+    @patch('generator.views.xmlpage.write_xml_hindi')
+    def test_converting_again_leaves_the_published_hindi_image_alone(self, _write, _index, _generate):
+        html = Folder.objects.create(folder_name='Hindi', parent=self.html_folder.parent)
+        published = os.path.join(Folder.objects.create(folder_name='ECE', parent=html).path, 'assets', self.own)
+        self.client.post(f'/generator/xml_pages/{self.page.pk}/convert_hindi/')
+        hindi = XMLPage.objects.exclude(pk=self.page.pk).get()
+        self.write(hindi.draft_file.path, f'<HTML><Image src="./assets/{self.own}"/></HTML>'.encode())
+        ok, msg = hindi.publish(republish=False)
         self.assertTrue(ok, msg)
+        self.write(os.path.join(self.xml_assets, self.own), b'replaced')
+        cache.clear()
+
+        self.client.post(f'/generator/xml_pages/{self.page.pk}/convert_hindi/', {'force_overwrite': 'true'})
+
+        self.assertEqual(self.read(os.path.join(self.hindi_assets, self.own)), b'replaced')
+        self.assertEqual(self.read(published), b'img')
+
+
+class PublishReferencedImageTests(PageImagesTestMixin, APITestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch('generator.models.page.generate_html'))
+        self.enterContext(patch.object(XMLPage, '_queue_search_indexing'))
+
+    def publish(self):
+        ok, msg = self.page.publish(republish=True)
+        self.assertTrue(ok, msg)
+
+    def assert_linked(self, name):
+        source, published = (os.stat(os.path.join(folder, name)) for folder in (self.xml_assets, self.html_assets))
+        self.assertEqual(published.st_ino, source.st_ino)
+        self.assertEqual(published.st_nlink, 2)
+
+    def test_publish_includes_images_saved_under_an_older_pk(self):
+        self.publish()
+
+        self.assertEqual(sorted(os.listdir(self.html_assets)), sorted([self.own, self.old]))
+
+    def test_published_images_are_hardlinks_after_every_publish(self):
+        for _ in range(2):
+            self.publish()
+            self.assert_linked(self.own)
+            self.assert_linked(self.old)
+
+    def test_publish_replaces_copies_left_by_earlier_publishes(self):
+        for name in (self.own, self.old):
+            self.write(os.path.join(self.html_assets, name), b'copy')
+
+        self.publish()
+
+        self.assert_linked(self.own)
+        self.assert_linked(self.old)
+
+    def test_publish_copies_images_when_they_cannot_be_linked(self):
+        self.publish()
+        with patch('generator.utils.images.os.link', side_effect=OSError) as link:
+            self.publish()
+
+        self.assertEqual(link.call_count, 2)
+        for name in (self.own, self.old):
+            published = os.path.join(self.html_assets, name)
+            self.assertEqual(self.read(published), b'img')
+            self.assertEqual(os.stat(published).st_nlink, 1)
+
+    def test_republish_shows_a_replaced_image_and_drops_a_removed_one(self):
+        other = self.own.replace('new', 'other')
+        self.write(os.path.join(self.xml_assets, other), b'other')
+        self.publish()
+        os.remove(os.path.join(self.xml_assets, other))
+        os.remove(os.path.join(self.xml_assets, self.own))
+        self.write(os.path.join(self.xml_assets, self.own), b'replaced')
+        self.assertEqual(self.read(os.path.join(self.html_assets, self.own)), b'img')
+
+        self.publish()
+
+        self.assertEqual(self.read(os.path.join(self.html_assets, self.own)), b'replaced')
         self.assertEqual(sorted(os.listdir(self.html_assets)), sorted([self.own, self.old]))
 
 

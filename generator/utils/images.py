@@ -1,5 +1,6 @@
 """WebP conversion for uploaded and existing images."""
 
+import contextlib
 import io
 import os
 import re
@@ -95,6 +96,17 @@ def _referenced_assets(xml_path):
         for value in element.attrib.values()
         if value.startswith(ASSET_REF_PREFIX)
     }
+
+
+def publish_image(source, destination):
+    """Hardlink source at destination, or copy it where the filesystem cannot link."""
+    # An image saved under an older pk is still there from the last publish.
+    with contextlib.suppress(FileNotFoundError):
+        os.remove(destination)
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copyfile(source, destination)
 
 
 def copy_page_images(xml_path, assets_dir, source_pk, target_pk):
