@@ -9,9 +9,10 @@ from django.test import TestCase
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.settings import IITR_BASE_WEBSITE
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
-from generator.models import XMLPage
+from generator.models import Page, XMLPage
 from generator.tasks import index_page
 from generator.test_search import PAGE_XML, SearchTestMixin
 
@@ -117,6 +118,20 @@ class FolderSearchTests(SearchTestMixin, APITestCase):
             index_page(self.page.pk)
             doc = client.return_value.index.call_args.kwargs['document']
             self.assertTrue(doc['page_link'].endswith('/CS/about.html'))
+
+    @patch('generator.tasks.index_page.delay')
+    def test_rename_keeps_the_live_html_link(self, delay):
+        html = create_file(
+            Folder.objects.create(folder_name='CSE', parent=Folder.objects.get(folder_name='HTML')), 'about.html'
+        )
+        self.page.page = Page.objects.create(file=html)
+        self.page.save()
+        self.client.post(f'/filemanager/folder/{self.xml_folder.pk}/rename_folder/', {'new_name': 'CS'})
+        with patch('generator.utils.search.Elasticsearch') as client:
+            index_page(self.page.pk)
+        self.assertEqual(
+            client.return_value.index.call_args.kwargs['document']['page_link'], f'{IITR_BASE_WEBSITE}/CSE/about.html'
+        )
 
     @patch('generator.tasks.index_page.delay')
     def test_move_reindexes_descendants_but_not_siblings(self, delay):
