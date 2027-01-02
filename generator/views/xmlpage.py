@@ -1,5 +1,6 @@
 import contextlib
 import io
+import logging
 import os
 import shutil
 from functools import partial
@@ -49,6 +50,8 @@ from generator.utils.page_version import page_version, read_page
 from generator.utils.parse_xml import json_from_file, parse_xml_file
 from generator.utils.write_meta import get_breadcrumb_children, get_new_json
 from generator.utils.write_xml import json_to_xml, write_xml
+
+logger = logging.getLogger(__name__)
 
 HINDI_VERSION_EXISTS = 'A Hindi version of this page already exists. Converting again will overwrite it.'
 
@@ -476,8 +479,9 @@ class XMLPageViewset(
             keep_current(xmlpage, xmlpage.draft_file)
             xmlpage.draft_file.delete()
             xmlpage.draft_file = None
-        except:
-            return Response({'msg': 'Page restoring failed'})
+        except Exception:
+            logger.exception('Could not discard the draft of page %s', pk)
+            return Response({'msg': 'Page restoring failed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response({'msg': 'Page restored to previous published version'}, status=status.HTTP_200_OK)
 

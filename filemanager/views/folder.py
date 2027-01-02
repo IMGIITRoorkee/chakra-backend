@@ -1,7 +1,10 @@
+import logging
 import os
 import shutil
 import tempfile
 
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError
 from django.http import FileResponse, HttpResponse
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -21,6 +24,14 @@ from filemanager.utils.request_params import BAD_DESTINATION, NO_NEW_NAME, read_
 from filemanager.utils.sanitize_filename import sanitize
 from generator.utils.search_pages import queue_folder_indexing
 from generator.utils.transpiler import get_html_folder_from_xml_folder
+
+logger = logging.getLogger(__name__)
+
+
+def server_error(msg, folder_pk):
+    """Call from an except block: logs the exception, which also sends it to Sentry, and answers 500."""
+    logger.exception('%s (parent folder %s)', msg, folder_pk)
+    return Response({'msg': msg}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
 class FolderViewSet(
@@ -236,13 +247,15 @@ class FolderViewSet(
 
         try:
             html_parent_folder = get_html_folder_from_xml_folder(parent_folder)
-        except:
-            return Response({'msg': "HTML Folder for given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return server_error('Could not get the HTML folder', parent_node_pk)
 
         try:
             hindi_parent_folder = get_folder_from_path(parent_folder.relative_path, True)
-        except:
+        except Folder.DoesNotExist:
             return Response({'msg': "Hindi Folder with given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return server_error('Could not get the Hindi folder', parent_node_pk)
 
         xml_path = os.path.join(parent_folder.path, folder_name)
         html_path = os.path.join(html_parent_folder.path, folder_name)
@@ -255,17 +268,16 @@ class FolderViewSet(
             Folder.objects.create(folder_name=folder_name, parent=parent_folder)
             Folder.objects.create(folder_name=folder_name, parent=html_parent_folder)
             Folder.objects.create(folder_name=folder_name, parent=hindi_parent_folder)
-        except:
-            return Response({'msg': 'Error in creating node'}, status=status.HTTP_400_BAD_REQUEST)
+        except (ValidationError, IntegrityError):
+            return Response({'msg': 'Folder with name already exist'}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return server_error('Error in creating node', parent_node_pk)
 
         try:
             os.mkdir(os.path.join(xml_path, 'assets'))
             os.mkdir(os.path.join(html_path, 'assets'))
-        except:
-            if os.path.isdir(xml_path):
-                os.remove(os.path.join(xml_path, 'assets'))
-            if os.path.isdir(xml_path):
-                os.remove(os.path.join(html_path, 'assets'))
+        except OSError:
+            return server_error('Node created, but not its assets folders', parent_node_pk)
 
         return Response({'msg': 'Node created succesfully'}, status=status.HTTP_201_CREATED)
 
@@ -282,8 +294,8 @@ class FolderViewSet(
 
         try:
             html_parent_folder = get_html_folder_from_xml_folder(parent_folder)
-        except:
-            return Response({'msg': "Folder with given id doesn't exist"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return server_error('Could not get the HTML folder', parent_node_pk)
 
         static_folder_name = 'static'
         html_path = os.path.join(html_parent_folder.path, static_folder_name)
@@ -296,8 +308,10 @@ class FolderViewSet(
             Folder.objects.create(
                 folder_name=static_folder_name, parent=html_parent_folder, is_website_uploadable=False
             )
-        except:
-            return Response({'msg': 'Error in creating node'}, status=status.HTTP_400_BAD_REQUEST)
+        except (ValidationError, IntegrityError):
+            return Response({'msg': 'Static Folder already exists'}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return server_error('Error in creating static folder', parent_node_pk)
 
         return Response({'msg': 'Static Folder Created Succesfully'}, status=status.HTTP_201_CREATED)
 

@@ -85,6 +85,18 @@ class PageActionPermissionTests(TemporaryRootMixin, APITestCase):
         self.page.refresh_from_db()
         self.assertIsNone(self.page.draft_file)
 
+    def test_a_draft_that_cannot_be_discarded_is_a_logged_500(self):
+        self.as_user(self.maintainer)
+        error = OSError('disk error')
+        with patch('filemanager.models.File.delete', side_effect=error):
+            with self.assertLogs('generator.views.xmlpage', level='ERROR') as logs:
+                response = self.restore()
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(response.json(), {'msg': 'Page restoring failed'})
+        self.assertIs(logs.records[0].exc_info[1], error)
+        self.page.refresh_from_db()
+        self.assertIsNotNone(self.page.draft_file)
+
     def test_stranger_cannot_start_a_hindi_conversion(self):
         self.as_user(self.stranger)
         response, queued = self.convert()
