@@ -3,7 +3,6 @@ import io
 import os
 import shutil
 from functools import partial
-from hashlib import sha256
 
 from celery.result import AsyncResult
 from django.core.cache import cache
@@ -43,7 +42,8 @@ from generator.serializers.xmlpage import XMLPageSerializer
 from generator.tasks import unindex_page, write_xml_hindi
 from generator.utils.get_faculty_details import get_faculty_details
 from generator.utils.head_component import get_head_component
-from generator.utils.images import copy_page_images, page_images, rewrite_image_references
+from generator.utils.images import copy_legacy_images
+from generator.utils.page_assets import sync_page_images
 from generator.utils.page_history import keep_current, record_version
 from generator.utils.page_version import page_version, read_page
 from generator.utils.parse_xml import json_from_file, parse_xml_file
@@ -201,6 +201,7 @@ class XMLPageViewset(
                 Permission.objects.bulk_create(permission_objs)
                 json_result = get_new_json(description=description, xml_page=xml_page_obj, template_id=template_id)
                 write_xml(json_result, xml_page_obj.draft_file.path)
+                sync_page_images(xml_page_obj)
                 record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user)
 
         except Exception as e:
@@ -274,6 +275,7 @@ class XMLPageViewset(
                     )
                 with self._draft_to_write(xml_page_obj) as replaced:
                     write_xml(page_data, xml_page_obj.draft_file.path)
+                    sync_page_images(xml_page_obj)
                     record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user, replaced=replaced)
                     # Answered from the file as just written, while the lock is still held.
                     state = read_page(xml_page_obj)
@@ -288,24 +290,7 @@ class XMLPageViewset(
 
         self.check_object_permissions(request, xml_page_obj)
 
-        # Remove images from XML as well as HTML folder
-
-        xml_node = xml_page_obj.get_folder.path
-        xml_node_images = xml_node + '/assets/'
-
-        for image in os.listdir(xml_node_images):
-            if image.startswith(sha256(str(pk).encode('utf-8')).hexdigest()):
-                image_path = os.path.join(xml_node_images, image)
-                os.remove(image_path)
-
         if xml_page_obj.page:
-            html_node = xml_page_obj.page.file.folder.path
-            html_node_images = html_node + '/assets/'
-            for image in os.listdir(html_node_images):
-                if image.startswith(sha256(f'{str(pk)}'.encode('utf-8')).hexdigest()):
-                    image_path = os.path.join(html_node_images, image)
-                    os.remove(image_path)
-
             # Deleting the html file cascades to Page, but XMLPage.page is SET_NULL, so the
             # XMLPage row outlives its Page and has to be deleted explicitly below.
             if xml_page_obj.draft_file:
@@ -431,11 +416,8 @@ class XMLPageViewset(
             if meta.get('name') == 'title':
                 meta.set('content', title)
 
-        assets_dir = os.path.join(xml_file.folder.path, 'assets')
-        copies = copy_page_images(xml_file.path, assets_dir, xmlpage.pk, duplicate_xmlpage.pk)
-        rewrite_image_references(myroot, copies)
-
         tree.write(path_duplicate_file)
+        sync_page_images(duplicate_xmlpage)
 
         return Response(
             {'message': 'Page duplicated successfully', 'duplicate_id': duplicate_xmlpage.id}, status.HTTP_201_CREATED
@@ -476,6 +458,7 @@ class XMLPageViewset(
             keep_current(xmlpage, xmlpage.draft_file)
             xmlpage.draft_file.delete()
             xmlpage.draft_file = None
+            sync_page_images(xmlpage)
         except:
             return Response({'msg': 'Page restoring failed'})
 
@@ -522,6 +505,7 @@ class XMLPageViewset(
             with self._draft_to_write(xmlpage) as replaced:
                 with open(xmlpage.draft_file.path, 'wb') as draft:
                     draft.write(version.content)
+                sync_page_images(xmlpage)
                 record_version(xmlpage, xmlpage.draft_file, MODIFIED, request.user, separate=True, replaced=replaced)
                 EditLog.objects.create(user=request.user, page=xmlpage, action=MODIFIED)
                 state = read_page(xmlpage)
@@ -602,6 +586,7 @@ class XMLPageViewset(
         # This method runs in one transaction (the decorator), so the lock taken above is held until here.
         with self._draft_to_write(xml_page_obj) as replaced:
             tree.write(xml_page_obj.draft_file.path)
+            sync_page_images(xml_page_obj)
             record_version(xml_page_obj, xml_page_obj.draft_file, MODIFIED, request.user, replaced=replaced)
             state = read_page(xml_page_obj)
         return Response(
@@ -691,20 +676,11 @@ class XMLPageViewset(
                 draft_file = create_file(parent_folder=hindi_folder, file_name=draft_name, override=False)
                 xml_page_hindi_obj.draft_file = draft_file
                 xml_page_hindi_obj.save()
-                xml_node = xmlpage.get_folder.path
-                xml_node_images = os.path.join(xml_node, 'assets')
-                xml_hindi_node_images = os.path.join(hindi_folder.path, 'assets')
-                if not os.path.isdir(xml_hindi_node_images):
-                    os.makedirs(xml_hindi_node_images)
 
-                xml_path = (xmlpage.draft_file or xmlpage.file).path
-                for image in page_images(xml_path, xml_node_images, xmlpage.pk):
-                    source = os.path.join(xml_node_images, image)
-                    destination = os.path.join(xml_hindi_node_images, image)
-                    if os.path.isfile(source):
-                        shutil.copyfile(source, destination)
-
-            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
+            source = xmlpage.draft_file or xmlpage.file
+            copy_legacy_images(source.path, os.path.join(hindi_folder.path, 'assets'))
+            sync_page_images(xml_page_hindi_obj, incoming=source)
+            task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk), xml_page_hindi_obj.pk)
             cache.set(str(pk), task.id, CACHE_HINDI_CONVERSION_TIMEOUT)
 
         except Exception as e:
@@ -772,6 +748,7 @@ class KeyWordsFacultyProfileView(LimitBeforePermissionMixin, APIView):
                     fac_prof_xml.save()
 
                 tree.write(fac_prof_xml.draft_file.path)
+                sync_page_images(fac_prof_xml)
                 record_version(fac_prof_xml, fac_prof_xml.draft_file, MODIFIED, replaced=replaced)
                 data = {}
                 data['keyword'] = keys

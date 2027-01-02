@@ -1,3 +1,4 @@
+from generator.models.asset import Asset, PageImage
 from generator.models.edit_log import EditLog
 from generator.models.footer import Footer
 from generator.models.header import Header

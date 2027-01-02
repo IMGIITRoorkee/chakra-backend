@@ -46,7 +46,7 @@ class RenamedPageTests(TemporaryRootMixin, APITestCase):
     def tearDown(self):
         cache.clear()
 
-    def translate(self, _page_data, path, _pk):
+    def translate(self, _page_data, path, _pk, hindi_page_pk):
         """Stands in for the translation task, which writes the draft."""
         with open(path, 'w') as handle:
             handle.write(page_xml('hindi'))

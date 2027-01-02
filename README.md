@@ -38,7 +38,7 @@ flowchart LR
 - Duplicate a page, edit its title, description and search keywords, and see its edit log and maintainers.
 - Convert a page to Hindi in the background, using a translation service, into the matching folder of the `Hindi` tree.
 - Menus, headers and footers per folder, inherited by every page below that folder.
-- Image upload, listing and deletion per page. JPEG and PNG uploads are converted to WebP; `python manage.py generate_webp_sidecars` does the same for existing images.
+- Page images share one media store. The editor converts eligible JPEG and PNG uploads to WebP and keeps the original file when conversion fails.
 - Site search: published pages are indexed in Elasticsearch.
 - Faculty profiles: the faculty profile app can publish a faculty member's page and update its keywords.
 
@@ -90,6 +90,24 @@ python manage.py runserver
 ```
 
 Previews and publishing also need the chakra-core transpiler service, and background jobs need RabbitMQ and a Celery worker; chakra-docker runs both.
+
+## Migrate page images
+
+Each upload gets a page-specific label and a stable URL under `MEDIA_URL/assets/`. Identical stored bytes share one file in `MEDIA_ROOT/assets/`. Drafts, published pages and Hindi translations use that URL directly. Deleting a page releases its links. The file is removed after the last link is gone and the database transaction commits.
+
+On an existing site, pause editing, publishing and translation workers. Back up the database, `PERSONAL_ROOT` and the media volume together. Mount the same writable media volume on the backend and workers. Serve `/media/` from `/media_files/` on every site and preview host, or set `MEDIA_URL` to a public absolute URL ending in `/` before migrating. Keep that URL stable because it is written into the pages.
+
+```sh
+python manage.py migrate
+python manage.py migrate_central_images --dry-run
+python manage.py migrate_central_images
+```
+
+The dry run validates source images and counts affected documents without writing. The import includes unused uploads named for the current page and images referenced under earlier page IDs. It rewrites quoted `./assets/` URLs in drafts, published XML and rendered HTML in place. No bulk republish is required. If a document is not UTF-8, the command logs its path and page ID, skips that page and continues with the next one.
+
+Missing or unsupported images keep their old URLs. Preview, publishing and Hindi conversion still copy files referenced under `./assets/`, so keep the legacy directories and `PREVIEW_IMAGE_PATH` available until those references are gone. Resolve any warnings and rerun the command. Matching files and links are reused.
+
+Check the image picker, a preview and published English and Hindi pages. Verify that the central URLs serve the images, then restart the updated workers and resume editing. Keep legacy files for rollback until caches expire and all remaining references have been checked. Archive only verified obsolete copies. To roll back, restore the backup and previous code together. Reverting the code alone leaves the rewritten documents in place.
 
 ## Rebuild site search
 

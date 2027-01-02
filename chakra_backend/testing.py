@@ -31,7 +31,13 @@ class TemporaryRootMixin:
         super().setUp()
         self.personal_root = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.personal_root, ignore_errors=True)
-        self.enterContext(override_settings(PERSONAL_ROOT=self.personal_root))
+        self.enterContext(
+            override_settings(
+                PERSONAL_ROOT=self.personal_root,
+                MEDIA_ROOT=os.path.join(self.personal_root, 'media'),
+                PREVIEW_IMAGE_PATH=os.path.join(self.personal_root, 'preview'),
+            )
+        )
         self.enterContext(
             patch.multiple(network_storage, base_location=self.personal_root, location=self.personal_root)
         )

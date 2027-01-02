@@ -2,9 +2,10 @@
 
 import io
 import os
-import re
 import shutil
 from hashlib import sha256
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from lxml import etree as ET
 from PIL import Image, ImageOps
@@ -16,7 +17,6 @@ WEBP_QUALITY = 82
 CONVERTIBLE_SUFFIXES = {'.png', '.jpg', '.jpeg'}
 ALPHA_MODES = {'RGBA', 'LA', 'PA'}
 ASSET_REF_PREFIX = './assets/'  # how page XML points at its uploaded images
-PAGE_PREFIX = re.compile(r'^[0-9a-f]{64}_')  # sha256 of the pk of the page an image was uploaded to
 
 # Suffixes an upload may be stored under, by detected format. The first is the default.
 FORMAT_SUFFIXES = {
@@ -89,45 +89,29 @@ def _referenced_assets(xml_path):
         tree = parse_xml_file(xml_path)
     except (OSError, ET.XMLSyntaxError):
         return set()
-    return {
-        value[len(ASSET_REF_PREFIX) :]
-        for element in tree.iter()
-        for value in element.attrib.values()
-        if value.startswith(ASSET_REF_PREFIX)
-    }
+    names = set()
+    for element in tree.iter():
+        for value in element.attrib.values():
+            if value.startswith(ASSET_REF_PREFIX):
+                name = unquote(urlsplit(value).path.removeprefix(ASSET_REF_PREFIX))
+                if name not in {'', '.', '..'} and not any(c in name for c in ('/', '\\', '\x00')):
+                    names.add(name)
+    return names
 
 
-def copy_page_images(xml_path, assets_dir, source_pk, target_pk):
-    """Copy a page's images inside assets_dir under another page's prefix. Returns {old name: new name}."""
-    own_prefix = sha256(str(source_pk).encode('utf-8')).hexdigest()
-    copies = {}
-    # Own images go first, so on a name clash the one saved under an older pk gets the number.
-    names = page_images(xml_path, assets_dir, source_pk)
-    for name in sorted(names, key=lambda name: (not name.startswith(own_prefix), name)):
-        source = os.path.join(assets_dir, name)
-        if os.path.isfile(source):
-            copies[name] = _free_image_name(assets_dir, PAGE_PREFIX.sub('', name), target_pk)
-            shutil.copyfile(source, os.path.join(assets_dir, copies[name]))
-    return copies
-
-
-def _free_image_name(assets_dir, name, pk):
-    prefix = sha256(str(pk).encode('utf-8')).hexdigest()
-    stem, suffix = os.path.splitext(name)
-    candidate, number = f'{prefix}_{name}', 2
-    while os.path.exists(os.path.join(assets_dir, candidate)):
-        candidate, number = f'{prefix}_{stem}_{number}{suffix}', number + 1
-    return candidate
-
-
-def rewrite_image_references(root, copies):
-    """Point every asset reference under root at its copy, and blank a src whose file was not copied."""
-    for element in root.iter():
-        for key, value in element.attrib.items():
-            if not value.startswith(ASSET_REF_PREFIX):
+def copy_legacy_images(xml_path, destination):
+    """Only references left on ./assets/ after migration need a local copy."""
+    directory = Path(xml_path).parent / 'assets'
+    target = Path(destination)
+    if not directory.is_dir() or directory.is_symlink() or target.is_symlink():
+        return
+    for name in _referenced_assets(xml_path):
+        source, output = directory / name, target / name
+        if source.is_symlink() or not source.is_file() or output.is_symlink():
+            continue
+        if output.is_file():
+            src, dst = source.stat(), output.stat()
+            if src.st_size == dst.st_size and dst.st_mtime_ns >= src.st_mtime_ns:
                 continue
-            copy = copies.get(value[len(ASSET_REF_PREFIX) :])
-            if copy is not None:
-                element.set(key, ASSET_REF_PREFIX + copy)
-            elif key == 'src':
-                element.set(key, '')
+        target.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, output)
