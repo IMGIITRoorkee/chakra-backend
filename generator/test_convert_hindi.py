@@ -1,5 +1,4 @@
 import os
-import shutil
 from unittest.mock import patch
 
 from django.conf import settings
@@ -11,6 +10,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import File, Folder
 from filemanager.utils.file import create_file
 from generator.models import EditLog, XMLPage
@@ -21,11 +21,13 @@ EDITED_HINDI = '<HTML><Head/><Body><Text>edited by hand</Text></Body></HTML>'
 
 
 @override_settings(CACHES=LOCMEM)
-class ConvertHindiOverwriteTests(APITestCase):
+class ConvertHindiOverwriteTests(TemporaryRootMixin, APITestCase):
     """Converting again must not replace a Hindi page unless the editor confirmed it."""
 
     def setUp(self):
+        super().setUp()
         cache.clear()
+        self.addCleanup(cache.clear)
         xml = Folder.objects.create(folder_name='XML')
         self.folder = Folder.objects.create(folder_name='ECE', parent=xml)
         self.hindi_folder = Folder.objects.create(
@@ -46,13 +48,6 @@ class ConvertHindiOverwriteTests(APITestCase):
         self.queue = patcher.start().delay
         self.queue.return_value.id = 'task-id'
         self.addCleanup(patcher.stop)
-
-    def tearDown(self):
-        cache.clear()
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
 
     @staticmethod
     def write(folder, name, content):
@@ -130,6 +125,15 @@ class ConvertHindiOverwriteTests(APITestCase):
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
                 self.assertEqual(self.queue.call_args.args[1:], (hindi.draft_file.path, str(self.page.pk), hindi.pk))
         self.assertEqual(XMLPage.objects.count(), 2)
+
+    def test_the_draft_a_conversion_replaces_stays_in_the_history(self):
+        hindi = XMLPage.objects.create(
+            title='Home', draft_file=self.write(self.hindi_folder, 'Home.xml.draft', EDITED_HINDI)
+        )
+
+        self.convert({'force_overwrite': True}, format='json')
+
+        self.assertEqual(bytes(hindi.versions.get().content).decode(), EDITED_HINDI)
 
     def test_confirmed_conversion_of_a_published_page_writes_a_draft(self):
         hindi = XMLPage.objects.create(title='Home', file=self.write(self.hindi_folder, 'Home.xml', EDITED_HINDI))

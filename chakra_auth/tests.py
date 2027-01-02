@@ -1,12 +1,9 @@
-import os
-import shutil
-
-from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from generator.models import XMLPage
 
@@ -14,7 +11,7 @@ GET_FOLDERS_URL = '/chakra_auth/user_permissions/get_folders/'
 HOME_URL = '/generator/home/'
 
 
-class MaintainerFolderListingTests(TestCase):
+class MaintainerFolderListingTests(TemporaryRootMixin, TestCase):
     """
     A permission can outlive the object it points at: Permission uses a GenericForeignKey so
     nothing cascades, and File.folder is CASCADE while XMLPage.file is SET_NULL.
@@ -22,6 +19,7 @@ class MaintainerFolderListingTests(TestCase):
     """
 
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create(username='maintainer', email='maintainer@iitr.ac.in')
         xml_root = Folder.objects.create(folder_name='XML')
         special_node = Folder.objects.create(folder_name='Centres', parent=xml_root)
@@ -33,14 +31,6 @@ class MaintainerFolderListingTests(TestCase):
             object_id=self.folder.pk,
         )
         self.client.force_login(self.user)
-
-    def tearDown(self):
-        """Clean up filesystem after tests"""
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                item_path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(item_path):
-                    shutil.rmtree(item_path)
 
     def grant_page_permission(self, object_id):
         Permission.objects.create(

@@ -16,6 +16,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER, PAGE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import Asset, Menu, Page, XMLPage
@@ -37,16 +38,17 @@ def grant(target, role, model):
     return user
 
 
-class PageImagesTestMixin:
+class PageImagesTestMixin(TemporaryRootMixin):
     """A published page whose XML references an image saved under an older pk."""
 
     def setUp(self):
+        super().setUp()
         cache.clear()
         self.xml_folder = Folder.objects.create(folder_name='ECE', parent=Folder.objects.create(folder_name='XML'))
         self.html_folder = Folder.objects.create(folder_name='ECE', parent=Folder.objects.create(folder_name='HTML'))
         self.xml_assets = os.path.join(self.xml_folder.path, 'assets')
         self.html_assets = os.path.join(self.html_folder.path, 'assets')
-        self.preview_dir = os.path.join(settings.PERSONAL_ROOT, 'preview')
+        self.preview_dir = os.path.join(self.personal_root, 'preview')
         for path in (self.xml_assets, self.html_assets, self.preview_dir):
             os.makedirs(path, exist_ok=True)
 
@@ -69,10 +71,6 @@ class PageImagesTestMixin:
 
     def tearDown(self):
         cache.clear()
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                path = os.path.join(settings.PERSONAL_ROOT, item)
-                shutil.rmtree(path, ignore_errors=True) if os.path.isdir(path) else os.remove(path)
 
     @staticmethod
     def write(path, data):
@@ -347,6 +345,25 @@ class SharedImageTests(PageImagesTestMixin, APITestCase):
             self.assertEqual(self.client.get(url + 'restore_publish/').status_code, 200)
         self.assertFalse(other.images.exists())
         self.assertTrue(Path(self.asset.file.path).exists())
+
+    def test_restoring_a_version_relinks_its_shared_image(self):
+        other = XMLPage.objects.create(title='Other', file=create_file(self.xml_folder, 'Other.xml'))
+        Path(other.file.path).write_text('<HTML><Head/><Body/></HTML>')
+        url = f'/generator/xml_pages/{other.pk}/'
+        image = {'label': 'Image', 'src': self.asset.file.url}
+        for children in ([image], []):
+            body = {'label': 'Body', 'children': children}
+            data = {'label': 'HTML', 'children': [{'label': 'Head'}, body]}
+            result = self.client.put(url, {'page_data': data}, format='json')
+            self.assertEqual(result.status_code, 200, result.data)
+        self.assertFalse(other.images.exists())
+        version = other.versions.earliest('pk')
+        restored = self.client.post(f'{url}versions/{version.pk}/restore/')
+        self.assertEqual(restored.status_code, 200, restored.data)
+        self.assertEqual(other.images.get().asset, self.asset)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.page.images.all().delete()
+        self.assertTrue(Path(self.asset.file.path).is_file())
 
     def test_a_rendered_image_is_protected_when_the_xml_has_changed(self):
         Path(self.page.file.path).write_text('<HTML/>')

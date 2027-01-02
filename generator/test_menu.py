@@ -1,5 +1,4 @@
 import json
-import shutil
 from unittest.mock import patch
 
 from django.contrib.contenttypes.models import ContentType
@@ -8,6 +7,7 @@ from rest_framework.test import APITestCase
 
 from chakra_auth.constants import NODE_MAINTAINER
 from chakra_auth.models import ChakraUser, Permission
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.models import Menu, XMLPage
@@ -20,10 +20,10 @@ def tab(title, link='#', hidden='False', sub_menu=None):
     return {title: {'link': link, 'hidden': hidden, 'sub_menu': sub_menu or []}}
 
 
-class MenuUpdateTests(APITestCase):
+class MenuUpdateTests(TemporaryRootMixin, APITestCase):
     def setUp(self):
+        super().setUp()
         xml = Folder.objects.create(folder_name='XML')
-        self.addCleanup(shutil.rmtree, xml.path, ignore_errors=True)
         self.folder = Folder.objects.create(folder_name='ICED', parent=xml)
         hindi = Folder.objects.create(folder_name='Hindi', parent=xml)
         self.hindi_folder = Folder.objects.create(folder_name='ICED', parent=hindi)

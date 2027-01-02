@@ -1,14 +1,14 @@
+import csv
 import os
-import shutil
 from unittest.mock import Mock, patch
 
 import requests
-from django.conf import settings
 from django.test import SimpleTestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from chakra_auth.models import ChakraUser
+from chakra_backend.testing import TemporaryRootMixin
 from filemanager.models import Folder
 from filemanager.utils.file import create_file
 from generator.constants import CSV_FETCH_TIMEOUT_SECONDS
@@ -57,6 +57,58 @@ class ParseCsvTestCase(SimpleTestCase):
 
         self.assertEqual(cell_text(parse_csv(SHEET_URL)), [['Name', 'Place'], ['Renée', 'Café']])
 
+    def test_cells_reach_the_page_as_they_are_in_the_sheet(self, get):
+        values = ['007', '01332285311', '2.50', 'TRUE', 'NA', 'N/A', 'None', 'NULL', 'nan', '+91', '1e5', ' 12 ']
+        for value in values:
+            with self.subTest(value=value):
+                get.return_value = csv_response(f'Code,Note\n{value},x\n')
+
+                self.assertEqual(cell_text(parse_csv(SHEET_URL)), [['Code', 'Note'], [value, 'x']])
+
+    def test_two_columns_with_the_same_header_keep_it(self, get):
+        get.return_value = csv_response('Name,Name\nAsha,Ravi\n')
+
+        self.assertEqual(cell_text(parse_csv(SHEET_URL)), [['Name', 'Name'], ['Asha', 'Ravi']])
+
+    def test_a_header_with_the_word_unnamed_is_kept_and_an_empty_one_stays_empty(self, get):
+        get.return_value = csv_response('Unnamed Road,,Unnamed: 1\na,b,c\n')
+
+        self.assertEqual(cell_text(parse_csv(SHEET_URL)), [['Unnamed Road', '', 'Unnamed: 1'], ['a', 'b', 'c']])
+
+    def test_empty_cells_stay_empty_and_blank_lines_are_skipped(self, get):
+        get.return_value = csv_response('Name,Year\n\n,2024\nAsha,\n\n')
+
+        self.assertEqual(cell_text(parse_csv(SHEET_URL)), [['Name', 'Year'], ['', '2024'], ['Asha', '']])
+
+    def test_rows_of_different_lengths_are_filled_with_empty_cells(self, get):
+        get.return_value = csv_response('A,B\n1\n1,2,3\n')
+
+        self.assertEqual(cell_text(parse_csv(SHEET_URL)), [['A', 'B', ''], ['1', '', ''], ['1', '2', '3']])
+
+    def test_a_cell_keeps_its_commas_quotes_and_line_breaks(self, get):
+        get.return_value = csv_response('A,B\n"Roorkee, UK","say ""hi""\nagain"\n')
+
+        self.assertEqual(cell_text(parse_csv(SHEET_URL)), [['A', 'B'], ['Roorkee, UK', 'say "hi"\nagain']])
+
+    def test_a_link_cell_is_still_a_link(self, get):
+        get.return_value = csv_response('Site\n[IITR](https://iitr.ac.in)\n')
+
+        cell = parse_csv(SHEET_URL)['children'][1]['children'][0]
+
+        self.assertEqual(cell['children'], [{'label': 'TextLink', 'innerText': 'IITR', 'link': 'https://iitr.ac.in'}])
+
+    def test_an_empty_sheet_is_reported(self, get):
+        get.return_value = csv_response('\n')
+
+        with self.assertRaisesMessage(ValueError, 'The Google Sheet for a table is empty.'):
+            parse_csv(SHEET_URL)
+
+    def test_a_sheet_the_csv_reader_refuses_is_reported(self, get):
+        get.return_value = csv_response('Note\n' + 'x' * (csv.field_size_limit() + 1) + '\n')
+
+        with self.assertRaisesMessage(ValueError, "Couldn't read the Google Sheet for a table: field larger than"):
+            parse_csv(SHEET_URL)
+
     def test_fetch_is_bounded_by_timeout(self, get):
         get.return_value = csv_response('Name\nA\n')
 
@@ -84,8 +136,9 @@ class ParseCsvTestCase(SimpleTestCase):
             parse_csv('https://example.com/table.csv')
 
 
-class SaveDraftWithUnreachableSheetTestCase(APITestCase):
+class SaveDraftWithUnreachableSheetTestCase(TemporaryRootMixin, APITestCase):
     def setUp(self):
+        super().setUp()
         self.user = ChakraUser.objects.create_user(username='testadmin', password='password', is_chakra_admin=True)
         self.folder = Folder.objects.create(folder_name='Alumni', parent=Folder.objects.create(folder_name='XML'))
         os.makedirs(self.folder.path, exist_ok=True)
@@ -93,13 +146,6 @@ class SaveDraftWithUnreachableSheetTestCase(APITestCase):
             title='Alumni', draft_file=create_file(parent_folder=self.folder, file_name='Alumni.xml.draft')
         )
         self.client.force_authenticate(user=self.user)
-
-    def tearDown(self):
-        if '/tmp/' in settings.PERSONAL_ROOT or settings.PERSONAL_ROOT.startswith('/var/folders'):
-            for item in os.listdir(settings.PERSONAL_ROOT):
-                item_path = os.path.join(settings.PERSONAL_ROOT, item)
-                if os.path.isdir(item_path):
-                    shutil.rmtree(item_path)
 
     @patch('generator.utils.parse_csv.requests.Session.get', side_effect=requests.Timeout())
     def test_save_returns_readable_error(self, get):

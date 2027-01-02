@@ -3,15 +3,6 @@
 from django.db import migrations, models
 
 
-def migrate_is_website_uploadable_to_true(apps, schema_editor):
-
-    Folder = apps.get_model('filemanager', 'Folder')
-
-    for folder in Folder.objects.all():
-        folder.is_website_uploadable = True
-        folder.save()
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -24,5 +15,5 @@ class Migration(migrations.Migration):
             name='is_website_uploadable',
             field=models.BooleanField(default=True),
         ),
-        migrations.RunPython(migrate_is_website_uploadable_to_true),
+        migrations.RunPython(migrations.RunPython.noop, migrations.RunPython.noop),
     ]
