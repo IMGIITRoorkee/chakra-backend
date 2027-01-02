@@ -18,7 +18,14 @@ class ExceptionHandlerTests(SimpleTestCase):
     def test_validation_reports_the_first_nested_failure(self):
         exc = exceptions.ValidationError({'pages': [{'title': ['Required.', 'Invalid.']}]})
         response = api_exception_handler(exc, {})
-        self.assertEqual(response.data, {'msg': 'pages: title: Required.', 'code': 'validation_error'})
+        self.assertEqual(response.data['msg'], 'pages: title: Required.')
+        self.assertEqual(response.data['code'], 'validation_error')
+        self.assertEqual(response.data['pages'], [{'title': ['Required.', 'Invalid.']}])
+
+    def test_field_names_cannot_replace_the_error_contract(self):
+        exc = exceptions.ValidationError({'msg': ['Invalid.'], 'code': ['Invalid code.']})
+        response = api_exception_handler(exc, {})
+        self.assertEqual(response.data, {'msg': 'Invalid.', 'code': 'validation_error'})
 
     def test_empty_validation_errors_still_have_a_message(self):
         for detail in ({}, []):

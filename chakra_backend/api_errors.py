@@ -52,8 +52,11 @@ def api_exception_handler(exc, context):
         response.data = {'msg': 'Internal server error.', 'code': 'server_error'}
         return response
 
-    code = 'validation_error' if isinstance(exc, exceptions.ValidationError) else exc.default_code
-    response.data = {'msg': _message(response.data), 'code': code}
+    validation = isinstance(exc, exceptions.ValidationError)
+    code = 'validation_error' if validation else exc.default_code
+    # The menu editor and other forms read serializer errors by field name.
+    fields = response.data if validation and isinstance(response.data, dict) else {}
+    response.data = {**fields, 'msg': _message(response.data), 'code': code}
     return response
 
 

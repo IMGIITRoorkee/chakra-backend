@@ -61,6 +61,16 @@ class MenuUpdateTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(response.data['code'], 'validation_error')
         self.assertIn(message, response.data['msg'])
+        self.assertIn(message, response.json()['menu'][0])
+        self.assertEqual(self.saved(), self.initial)
+
+    def test_duplicate_tab_reason_is_available_to_the_menu_editor(self):
+        response = self.put([tab('Home'), tab('Home')])
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        data = response.json()
+        self.assertEqual(data['menu'][0], 'There are two tabs named "Home"')
+        self.assertEqual(data['msg'], f'menu: {data["menu"][0]}')
+        self.assertEqual(data['code'], 'validation_error')
         self.assertEqual(self.saved(), self.initial)
 
     def test_rename_a_tab_keeps_its_sub_menu(self):
