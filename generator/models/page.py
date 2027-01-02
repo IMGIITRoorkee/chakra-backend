@@ -16,7 +16,7 @@ from confman.models import Shorturl
 from filemanager.models import File, Folder
 from filemanager.utils.file import create_file
 from generator.models.menu import Menu
-from generator.utils.images import page_images
+from generator.utils.images import page_images, publish_image
 from generator.utils.transpiler import generate_html, get_html_folder_from_xml_folder
 
 XML_FILE_REGEX = r'\.xml$'
@@ -217,7 +217,7 @@ class XMLPage(models.Model):
         for image in page_images(xml_file.path, xml_node_images, self.pk):
             source = os.path.join(xml_node_images, image)
             if os.path.isfile(source):
-                shutil.copyfile(source, os.path.join(html_node_images, image))
+                publish_image(source, os.path.join(html_node_images, image))
         self._queue_search_indexing()
 
         # Inject a hindi-url meta tag on non-Hindi pages; short-url subdomains

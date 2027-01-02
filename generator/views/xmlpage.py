@@ -702,6 +702,9 @@ class XMLPageViewset(
                     source = os.path.join(xml_node_images, image)
                     destination = os.path.join(xml_hindi_node_images, image)
                     if os.path.isfile(source):
+                        # Writing over the old copy would also change the published image linked to it.
+                        with contextlib.suppress(FileNotFoundError):
+                            os.remove(destination)
                         shutil.copyfile(source, destination)
 
             task = write_xml_hindi.delay(page_data, xml_page_hindi_obj.draft_file.path, str(pk))
